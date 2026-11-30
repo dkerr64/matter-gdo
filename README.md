@@ -3,7 +3,7 @@
 This example creates a Matter Closure device for a garage door using the [ESP-Matter SDK](https://docs.espressif.com/projects/esp-matter/en/latest/esp32/) from Espressif.
 
 > [!NOTE]
-> Current Smart Home platforms do not yet support garage doors through with Matter.  See [Smart Home Compatibility](#smart-home-compatibility) below.
+> Most current Smart Home platforms do not yet support garage doors through with Matter.  See [Smart Home Compatibility](#smart-home-compatibility) below.
 
 ## Prerequisites
 
@@ -115,17 +115,20 @@ pip install esp-matter-mfg-tool
 
 esp-matter-mfg-tool --passcode 25102023 \
                     --discriminator 1809 \
+                    --serial-num "12345678abcd" \
                     -cd Chip-Test-CD-FFF2-8001.der  \
-                    -v 0xfff2 \
-                    -p 0x8001 \
-                    --hw-ver 1 \
-                    --hw-ver-str DevKit \
-                    --outdir build \
-                    --target esp32c6 \
+                    --vendor-id 0xfff2 \
+                    --vendor-name "Independent Developer" \
+                    --product-id 0x8001 \
                     --product-name "Garage Door Opener" \
                     --product-url "https://github.com/dkerr64/matter-gdo" \
                     --product-label "GDO Prototype" \
-                    --mfg-date 20261109
+                    --part-number "GDO-0001" \
+                    --hw-ver 1 \
+                    --hw-ver-str "Custom hardware" \
+                    --outdir build \
+                    --target esp32c6 \
+                    --mfg-date 20261130
 ```
 
 If you need to create your own CD file then you can use the `chip-cert` tool provided by the CSA.
@@ -134,6 +137,9 @@ If you need to create your own CD file then you can use the `chip-cert` tool pro
 
 Garage Door support was added to the CSA Matter Specifications in version 1.5.  Current Smart Home environments are not yet updated to 1.5 and do not support Garage Doors through the Matter protocol.  Current status at time of writing...
 
+
+**Home Assistant**, Starting with version 2026.12 Matter garage door openers are supported. You must enable support for Test-net DCL in order to pair a non-CSA certified device.  Find it in Settings->Apps->Matter Server->Configuration.  Once paired you can control the garage door from Home Assistant.
+
 **Apple Home**, Successfully adds the device but exposes only the light and lock (remotes) endpoints.  There is no garage door endpoint available.
 
 **Samsung Smartthings**, Successfully added the device but exposes only the lock (remotes) endpoint.  There is no light or garage door endpoint available.
@@ -141,8 +147,6 @@ Garage Door support was added to the CSA Matter Specifications in version 1.5.  
 **IKEA Home Smart**, Did not pair using QR Code.  Successfully paired entering the code manually but exposes only the light endpoint.  There is no lock (remotes) or garage door endpoint available.
 
 **Matter Utilities**, for [iOS and MacOS](https://matter-utilities.com/), Successfully added the device and registers all endpoints.  However can only control the light.
-
-**Home Assistant**, Home Assistant currently requires that you enable support for Test-net DCL in order to pair a non-CSA certified device.  Find it in Settings->Apps->Matter Server->Configuration.  Once paired, only the light and lock (remotes) endpoints are available. Support for Matter closures, including for garage doors, is under development and can be tested using [PR 183177](https://github.com/home-assistant/core/pull/183177).
 
 **Google Home**, Not tested.
 
