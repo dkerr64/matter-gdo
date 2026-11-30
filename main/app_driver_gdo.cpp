@@ -27,24 +27,13 @@ using namespace chip::app::Clusters::Globals;
 using namespace chip::app::Clusters::ClosureControl;
 using namespace chip::app::Clusters::ClosureDimension;
 
-#if !defined(CONFIG_GDO_UART_TX_PIN) || CONFIG_GDO_UART_TX_PIN == 0
+#if !defined(CONFIG_GDO_UART_TX_PIN) || CONFIG_GDO_UART_TX_PIN == -1
 #error "CONFIG_GDO_UART_TX_PIN not defined, run menuconfig"
 #endif
-#if !defined(CONFIG_GDO_UART_RX_PIN) || CONFIG_GDO_UART_RX_PIN == 0
+#if !defined(CONFIG_GDO_UART_RX_PIN) || CONFIG_GDO_UART_RX_PIN == -1
 #error "CONFIG_GDO_UART_RX_PIN not defined, run menuconfig"
 #endif
-#if !defined(CONFIG_GDO_OBST_PIN) || CONFIG_GDO_OBST_PIN == 0
-#error "CONFIG_GDO_OBST_PIN not defined, run menuconfig"
-#endif
-#if !defined(CONFIG_GDO_DRY_CONTACT_OPEN_PIN) || CONFIG_GDO_DRY_CONTACT_OPEN_PIN == 0
-#error "CONFIG_GDO_DRY_CONTACT_OPEN_PIN not defined, run menuconfig"
-#endif
-#if !defined(CONFIG_GDO_DRY_CONTACT_CLOSE_PIN) || CONFIG_GDO_DRY_CONTACT_CLOSE_PIN == 0
-#error "CONFIG_GDO_DRY_CONTACT_CLOSE_PIN not defined, run menuconfig"
-#endif
-#if !defined(CONFIG_GDO_DRY_CONTACT_LIGHT_PIN) || CONFIG_GDO_DRY_CONTACT_LIGHT_PIN == 0
-#error "CONFIG_GDO_DRY_CONTACT_LIGHT_PIN not defined, run menuconfig"
-#endif
+
 
 static constexpr char *TAG = "app_driver_gdo";
 bool gdo_comms_init_done = false;
@@ -208,20 +197,20 @@ void app_driver_gdo_comms_init()
   esp_err_t err = ESP_OK;
 
   {
-    gdo_config_t gdo_conf = {
-        .uart_num = UART_NUM_1,
-        .obst_from_status = false, // userConfig->getObstFromStatus(),
-        .invert_uart = true,
-        .uart_tx_pin = static_cast<gpio_num_t>(CONFIG_GDO_UART_TX_PIN),
-        .uart_rx_pin = static_cast<gpio_num_t>(CONFIG_GDO_UART_RX_PIN),
-        .obst_in_pin = static_cast<gpio_num_t>(CONFIG_GDO_OBST_PIN),
-        .obst_tp_pin = GPIO_NUM_0,  // only used for testing obstruction sensor
-        .dc_open_pin = GPIO_NUM_0,  // disable dry-contact
-        .dc_close_pin = GPIO_NUM_0, // disable dry-contact
-        .dc_discrete_open_pin = GPIO_NUM_0,
-        .dc_discrete_close_pin = GPIO_NUM_0,
-        //.use_sw_serial = userConfig->getUseSWserial(),
-    };
+    gdo_config_t gdo_conf = {.uart_num = UART_NUM_1,
+                             .obst_from_status = (CONFIG_GDO_OBST_PIN != -1) ? true : false,
+                             .invert_uart = (GDO_UART_INVERTED != 0),
+                             .obst_invert = (GDO_OBST_INVERTED != 0),
+                             .uart_tx_pin = static_cast<gpio_num_t>(CONFIG_GDO_UART_TX_PIN),
+                             .uart_rx_pin = static_cast<gpio_num_t>(CONFIG_GDO_UART_RX_PIN),
+                             .obst_in_pin = static_cast<gpio_num_t>(CONFIG_GDO_OBST_PIN),
+                             .dc_open_pin = static_cast<gpio_num_t>(CONFIG_GDO_DRY_CONTACT_OPEN_PIN),
+                             .dc_close_pin = static_cast<gpio_num_t>(CONFIG_GDO_DRY_CONTACT_CLOSE_PIN), // disable dry-contact
+                             .dc_toggle_pin = static_cast<gpio_num_t>(CONFIG_GDO_DRY_CONTACT_LIGHT_TOGGLE_PIN),
+                             .dc_discrete_open_pin = static_cast<gpio_num_t>(CONFIG_GDO_DRY_CONTACT_DISCRETE_OPEN_PIN),
+                             .dc_discrete_close_pin = static_cast<gpio_num_t>(CONFIG_GDO_DRY_CONTACT_DISCRETE_CLOSE_PIN),
+                             .dc_debounce_ms = CONFIG_GDO_DRY_CONTACT_DEBOUNCE,
+                             .dc_pulse_width_ms = CONFIG_GDO_DRY_CONTACT_PULSE_WIDTH};
     /*
     if (userConfig->getDCOpenClose())
     {

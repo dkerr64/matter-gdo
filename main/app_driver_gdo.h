@@ -13,6 +13,17 @@
 // Our project include files...
 #include "gdo.h"
 
+#ifdef CONFIG_GDO_OBST_INVERTED
+#define GDO_OBST_INVERTED CONFIG_GDO_OBST_INVERTED
+#else
+#define GDO_OBST_INVERTED 0
+#endif
+#ifdef CONFIG_GDO_UART_INVERTED
+#define GDO_UART_INVERTED CONFIG_GDO_UART_INVERTED
+#else
+#define GDO_UART_INVERTED 0
+#endif
+
 extern bool gdo_comms_init_done;
 extern gdo_status_t gdo_status;
 

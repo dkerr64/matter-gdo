@@ -873,7 +873,7 @@ public:
   {
     uint8_t mac[6];
     VerifyOrReturnError(esp_efuse_mac_get_default(mac) == ESP_OK, CHIP_ERROR_INTERNAL);
-    int len = snprintf(buf, bufSize, "GDO-%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    int len = snprintf(buf, bufSize, "%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     ESP_LOGI(TAG, "Serial Number: %s (size %d)", buf, static_cast<int>(bufSize));
     VerifyOrReturnError(len > 0 && static_cast<size_t>(len) < bufSize, CHIP_ERROR_BUFFER_TOO_SMALL);
     return CHIP_NO_ERROR;
@@ -907,7 +907,7 @@ extern void matter_comms_init()
 
   char product_url[] = "https://github.com/dkerr64/matter-gdo";
   char product_label[] = "GDO Prototype";
-  char serial_number[] = "GDO-000000000000";
+  char serial_number[] = "000000000000";
   // The above values are not actually used... URL and label are set in the factory partition,
   // and serial number is set by the device instance info provider.  But the attributes need to
   // be created here else the cluster will not have the required attributes.

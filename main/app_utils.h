@@ -9,7 +9,6 @@
 
 // C/C++ language include files...
 #include <ctime>
-#include <stdlib.h>
 
 // ESP-IDF include files...
 #include <esp_err.h>
