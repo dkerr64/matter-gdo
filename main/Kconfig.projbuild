@@ -2,50 +2,97 @@ menu "Matter-GDO Settings"
 
 config GDO_UART_TX_PIN
     int "UART data transmit (TX) pin"
-    range 0 99
-    default 0
+    range -1 99
+    default -1
     help
-      Required option to set UART TX pin.
+      Required UART TX output GPIO pin.
 
 config GDO_UART_RX_PIN
     int "UART data receive (RX) pin"
-    range 0 99
-    default 0
+    range -1 99
+    default -1
     help
-      Required option to set UART RX pin.
+      Required UART RX input GPIO pin.
+
+config GDO_UART_INVERTED
+    bool "Invert UART"
+    default y
+    help
+      Invert the UART signals, required for some hardware.
 
 config GDO_OBST_PIN
-    int "Obstruction sensor pin"
-    range 0 99
-    default 0
+    int "Obstruction sensor (input) pin"
+    range -1 99
+    default -1
     help
-      The pin that GDO's obstruction sensor is connected to.
+      Input GPIO pin that GDO's obstruction sensor is connected to. Select -1 if not used.
+
+config GDO_OBST_INVERTED
+    bool "Invert obstruction sensor input"
+    default n
+    help
+      Invert the obstruction sensor input, required for some hardware.
+
+menu "Dry Contact Settings"
 
 config GDO_DRY_CONTACT_OPEN_PIN
-    int "Dry contact open pin"
-    range 0 99
-    default 0
+    int "Dry contact open (input) pin"
+    range -1 99
+    default -1
     help
-      The pin that a dry-contact GDO's open control is connected to.
+      Input GPIO pin that a dry-contact GDO's open control button is connected to. Select -1 if not used.
 
 config GDO_DRY_CONTACT_CLOSE_PIN
-    int "Dry contact close pin"
-    range 0 99
-    default 0
+    int "Dry contact close (input) pin"
+    range -1 99
+    default -1
     help
-      The pin that a dry-contact GDO's close control is connected to.
+      Input GPIO pin that a dry-contact GDO's close control button is connected to. Select -1 if not used.
 
-config GDO_DRY_CONTACT_LIGHT_PIN
-    int "Dry contact light pin"
-    range 0 99
-    default 0
+config GDO_DRY_CONTACT_LIGHT_TOGGLE_PIN
+    int "Dry contact light toggle (input) pin"
+    range -1 99
+    default -1
     help
-      The pin that a dry-contact GDO's light control is connected to.
+      Input GPIO pin that a dry-contact GDO's light control button is connected to. Select -1 if not used.
+
+config GDO_DRY_CONTACT_DEBOUNCE
+    int "Dry contact debounce time (ms)"
+    range 50 300
+    default 50
+    help
+      Debounce time in milliseconds for the dry-contact input pins.
+
+config GDO_DRY_CONTACT_DISCRETE_OPEN_PIN
+    int "Dry contact discrete open (output) pin"
+    range -1 99
+    default -1
+    help
+      Output GPIO pin that pulses high when a dry-contact GDO should open. Select -1 if not used.
+
+config GDO_DRY_CONTACT_DISCRETE_CLOSE_PIN
+    int "Dry contact discrete close (output) pin"
+    range -1 99
+    default -1
+    help
+      Output GPIO pin that pulses high when a dry-contact GDO should close. Select -1 if not used.
+
+config GDO_DRY_CONTACT_PULSE_WIDTH
+    int "Dry contact pulse width (ms)"
+    range 100 500
+    default 250
+    help
+      Pulse width in milliseconds for the dry-contact outputs.
+
+endmenu
 
 config GDO_ENABLE_SYSLOG
     bool "Enable syslog"
     default n
     help
-      Enable syslog support for the GDO project. Syslog server will be discovered via mDNS for _syslog._udp.  If syslog server IP or port changes then the device must reboot to discover new address.
+      Enable syslog support for the GDO project. The _syslog._udp service is
+      discovered via mDNS on Wi-Fi or Thread DNS-SD through a border router
+      supporting a discovery proxy. If the server IP or port changes then the
+      device must reboot to discover the new address. Server must support IPv6.
 
 endmenu
