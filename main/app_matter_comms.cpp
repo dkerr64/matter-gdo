@@ -422,6 +422,10 @@ static void matter_event_cb(const ChipDeviceEvent *event, intptr_t arg)
         const esp_ip6_addr_type_t type = esp_netif_ip6_get_addr_type(&addr);
         ESP_LOGI(TAG, "ESPSystemEvent: IPv6 address: " IPV6STR " type: %s", IPV62STR(addr), ENUM_NAME(type));
         initialize_sntp();
+#ifdef CONFIG_GDO_ENABLE_SYSLOG
+        if (type == ESP_IP6_ADDR_IS_UNIQUE_LOCAL || type == ESP_IP6_ADDR_IS_GLOBAL)
+          start_syslog_discovery();
+#endif // CONFIG_GDO_ENABLE_SYSLOG
       }
       else if (sys.Id == IP_EVENT_STA_GOT_IP)
       {
@@ -461,9 +465,6 @@ static void matter_event_cb(const ChipDeviceEvent *event, intptr_t arg)
     ESP_LOGI(TAG, "DNS-SD initialized");
     // We can perform additional actions here if needed after DNS-SD
     // initialization, such as starting service discovery or advertising.
-#if defined(CONFIG_GDO_ENABLE_SYSLOG) && defined(CHIP_DEVICE_CONFIG_ENABLE_WIFI_STATION)
-    start_syslog_discovery();
-#endif // defined(CONFIG_GDO_ENABLE_SYSLOG) && defined(CHIP_DEVICE_CONFIG_ENABLE_WIFI_STATION)
     break;
 
   case chip::DeviceLayer::DeviceEventType::kServerReady:

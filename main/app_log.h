@@ -33,7 +33,7 @@
 
 extern void app_log_init();
 
-#if defined(CONFIG_GDO_ENABLE_SYSLOG) && defined(CHIP_DEVICE_CONFIG_ENABLE_WIFI_STATION)
+#ifdef CONFIG_GDO_ENABLE_SYSLOG
 extern void find_mdns_service(const char *service_name, const char *proto);
 extern void start_syslog_discovery();
-#endif // defined(CONFIG_GDO_ENABLE_SYSLOG) && defined(CHIP_DEVICE_CONFIG_ENABLE_WIFI_STATION)
+#endif // CONFIG_GDO_ENABLE_SYSLOG

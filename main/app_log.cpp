@@ -17,9 +17,14 @@
 #include <esp_netif.h>
 #include <esp_rom_sys.h>
 #include <freertos/FreeRTOS.h>
-#include <freertos/queue.h>
-#include <freertos/task.h>
 #include <lwip/sockets.h>
+
+#if defined(CONFIG_GDO_ENABLE_SYSLOG) && defined(CONFIG_OPENTHREAD_DNS_CLIENT)
+#include <esp_openthread.h>
+#include <esp_openthread_lock.h>
+#include <openthread/dns_client.h>
+#include <openthread/error.h>
+#endif
 
 #include <lib/support/logging/CHIPLogging.h>
 
@@ -45,15 +50,23 @@ static logBuffer *msgBuffer = NULL; // Circular buffer to save log messages as t
 static char *lineBuffer = NULL;     // Buffer to hold a single line of log message
 static SemaphoreHandle_t logMutex = NULL;
 
-#if defined(CONFIG_GDO_ENABLE_SYSLOG) && defined(CHIP_DEVICE_CONFIG_ENABLE_WIFI_STATION)
+#ifdef CONFIG_GDO_ENABLE_SYSLOG
 typedef struct syslogServer {
   uint16_t port;
-  esp_ip4_addr_t IPv4;
+  esp_ip6_addr_t IPv6;
 } syslogServer;
 static syslogServer syslogSrv = {};
-char nvs_key_syslogSrv[] = "syslogSrv";
+char nvs_key_syslogSrv[] = "syslogSrv6";
 static bool syslogDiscovered = false;
 TaskHandle_t syslogTask = NULL;
+
+static esp_netif_t *get_syslog_netif()
+{
+  esp_netif_t *netif = esp_netif_get_handle_from_ifkey("OT_DEF");
+  if (!netif)
+    netif = esp_netif_get_default_netif();
+  return netif;
+}
 
 /****************************************************************************
  *
@@ -63,11 +76,11 @@ TaskHandle_t syslogTask = NULL;
  *
  */
 static constexpr uint16_t kMdnsPort = 5353;
-static constexpr const char *kMdnsAddr = "224.0.0.251";
+static constexpr const char *kMdnsLinkLocalAddr = "ff02::fb";
 static constexpr int kQueryTimeoutMs = 3000;
 static constexpr size_t kMaxRecords = 8;
 static constexpr uint16_t kDnsTypePtr = 12;
-static constexpr uint16_t kDnsTypeA = 1;
+static constexpr uint16_t kDnsTypeAaaa = 28;
 static constexpr uint16_t kDnsTypeSrv = 33;
 
 struct SrvRecord {
@@ -76,10 +89,134 @@ struct SrvRecord {
   uint16_t port;
 };
 
-struct ARecord {
+struct AaaaRecord {
   char name[128];
-  uint32_t addr;
+  esp_ip6_addr_t addr;
 };
+
+#if defined(CONFIG_OPENTHREAD_DNS_CLIENT)
+struct ThreadDnsResult {
+  TaskHandle_t task;
+  otError error;
+  char instances[kMaxRecords][64];
+  size_t count;
+  syslogServer server;
+};
+
+static void thread_dns_browse_callback(otError error, const otDnsBrowseResponse *response, void *context)
+{
+  auto *result = static_cast<ThreadDnsResult *>(context);
+  result->error = error;
+  if (error == OT_ERROR_NONE)
+  {
+    for (uint16_t i = 0; i < kMaxRecords; i++)
+    {
+      error = otDnsBrowseResponseGetServiceInstance(response, i, result->instances[i], sizeof(result->instances[i]));
+      if (error == OT_ERROR_NOT_FOUND)
+        break;
+      if (error != OT_ERROR_NONE)
+      {
+        result->error = error;
+        break;
+      }
+      result->count++;
+    }
+  }
+  xTaskNotifyGive(result->task);
+}
+
+static void thread_dns_resolve_callback(otError error, const otDnsServiceResponse *response, void *context)
+{
+  auto *result = static_cast<ThreadDnsResult *>(context);
+  if (error == OT_ERROR_NONE)
+  {
+    otDnsServiceInfo info = {};
+    error = otDnsServiceResponseGetServiceInfo(response, &info);
+    if (error == OT_ERROR_NONE)
+    {
+      if (info.mPort == 0 || otIp6IsAddressUnspecified(&info.mHostAddress))
+        error = OT_ERROR_NOT_FOUND;
+      else
+      {
+        result->server = {};
+        result->server.port = info.mPort;
+        memcpy(result->server.IPv6.addr, info.mHostAddress.mFields.m8, sizeof(result->server.IPv6.addr));
+      }
+    }
+  }
+  result->error = error;
+  xTaskNotifyGive(result->task);
+}
+
+static void find_thread_service(const char *service_name, const char *proto)
+{
+  char query_name[128];
+  int written = snprintf(query_name, sizeof(query_name), "%s.%s.default.service.arpa.", service_name, proto);
+  if (written < 0 || static_cast<size_t>(written) >= sizeof(query_name))
+  {
+    ESP_LOGW(TAG, "Thread DNS-SD service name is too long");
+    return;
+  }
+
+  ThreadDnsResult result = {};
+  result.task = xTaskGetCurrentTaskHandle();
+  if (!esp_openthread_lock_acquire(portMAX_DELAY))
+  {
+    ESP_LOGW(TAG, "Failed to acquire Thread lock for DNS-SD");
+    return;
+  }
+  otInstance *instance = esp_openthread_get_instance();
+  otError error = instance ? otDnsClientBrowse(instance, query_name, thread_dns_browse_callback, &result, nullptr) : OT_ERROR_INVALID_STATE;
+  esp_openthread_lock_release();
+  if (error != OT_ERROR_NONE)
+  {
+    ESP_LOGW(TAG, "Failed to start Thread DNS-SD browse: %s", otThreadErrorToString(error));
+    return;
+  }
+  ESP_LOGD(TAG, "Browsing %s through Thread DNS-SD", query_name);
+  ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+  if (result.error != OT_ERROR_NONE)
+  {
+    ESP_LOGW(TAG, "Thread DNS-SD browse failed: %s", otThreadErrorToString(result.error));
+    return;
+  }
+  ESP_LOGD(TAG, "Thread DNS-SD returned %u service instances", result.count);
+  if (result.count == 0)
+    ESP_LOGW(TAG, "No syslog instances in Thread DNS-SD response; check the border router discovery proxy");
+
+  for (size_t i = 0; i < result.count; i++)
+  {
+    ESP_LOGD(TAG, "Resolving Thread DNS-SD instance: %s", result.instances[i]);
+    if (!esp_openthread_lock_acquire(portMAX_DELAY))
+    {
+      ESP_LOGW(TAG, "Failed to acquire Thread lock for DNS-SD resolve");
+      return;
+    }
+    error = otDnsClientResolveServiceAndHostAddress(instance, result.instances[i], query_name, thread_dns_resolve_callback, &result, nullptr);
+    esp_openthread_lock_release();
+    if (error != OT_ERROR_NONE)
+    {
+      ESP_LOGW(TAG, "Failed to start Thread DNS-SD resolve: %s", otThreadErrorToString(error));
+      continue;
+    }
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    if (result.error != OT_ERROR_NONE)
+    {
+      ESP_LOGW(TAG, "Thread DNS-SD resolve failed for %s: %s", result.instances[i], otThreadErrorToString(result.error));
+      continue;
+    }
+
+    char address[INET6_ADDRSTRLEN] = {};
+    inet_ntop(AF_INET6, result.server.IPv6.addr, address, sizeof(address));
+    ESP_LOGI(TAG, "Found syslog server %s: [%s]:%u", result.instances[i], address, result.server.port);
+    syslogSrv = result.server;
+    syslogDiscovered = true;
+    if (!write_nvs_data(nvs_key_syslogSrv, &syslogSrv, sizeof(syslogSrv)))
+      ESP_LOGW(TAG, "Failed to cache syslog server");
+    return;
+  }
+}
+#endif
 
 // Encode a dotted name (e.g. "_syslog._udp.local") into DNS wire format.
 size_t encode_name(const char *name, uint8_t *out, size_t out_size)
@@ -151,7 +288,7 @@ size_t decode_name(const uint8_t *msg, size_t msg_len, size_t offset, char *out,
 }
 
 // Parse one mDNS response packet, looking for a PTR answer for want_service and
-// its matching SRV/A records, logging whatever is found.
+// its matching SRV/AAAA records, logging whatever is found.
 void parse_mdns_response(const uint8_t *msg, size_t len, const char *want_service)
 {
   if (len < 12)
@@ -161,6 +298,7 @@ void parse_mdns_response(const uint8_t *msg, size_t len, const char *want_servic
   uint16_t ancount = (msg[6] << 8) | msg[7];
   uint16_t nscount = (msg[8] << 8) | msg[9];
   uint16_t arcount = (msg[10] << 8) | msg[11];
+  ESP_LOGD(TAG, "Parsing mDNS response: %u bytes, answers=%u authority=%u additional=%u", len, ancount, nscount, arcount);
 
   size_t pos = 12;
   // Static: these buffers are too large for the discovery task's stack, and
@@ -168,7 +306,7 @@ void parse_mdns_response(const uint8_t *msg, size_t len, const char *want_servic
   static char name[256];
   static char ptr_target[256];
   static SrvRecord srv[kMaxRecords];
-  static ARecord a_rec[kMaxRecords];
+  static AaaaRecord aaaa_rec[kMaxRecords];
   ptr_target[0] = '\0';
   size_t srv_count = 0;
   size_t a_count = 0;
@@ -216,10 +354,11 @@ void parse_mdns_response(const uint8_t *msg, size_t len, const char *want_servic
         srv_count++;
       }
     }
-    else if (type == kDnsTypeA && rdlen == 4 && a_count < kMaxRecords)
+    else if (type == kDnsTypeAaaa && rdlen == sizeof(aaaa_rec[a_count].addr.addr) && a_count < kMaxRecords)
     {
-      memcpy(&a_rec[a_count].addr, &msg[rdata_offset], 4);
-      strncpy(a_rec[a_count].name, name, sizeof(a_rec[a_count].name) - 1);
+      aaaa_rec[a_count].addr = {};
+      memcpy(aaaa_rec[a_count].addr.addr, &msg[rdata_offset], sizeof(aaaa_rec[a_count].addr.addr));
+      strncpy(aaaa_rec[a_count].name, name, sizeof(aaaa_rec[a_count].name) - 1);
       a_count++;
     }
     pos = rdata_offset + rdlen;
@@ -231,6 +370,7 @@ void parse_mdns_response(const uint8_t *msg, size_t len, const char *want_servic
     return;
   }
 
+  ESP_LOGD(TAG, "mDNS records decoded: PTR=%s SRV=%u AAAA=%u", ptr_target, srv_count, a_count);
   ESP_LOGI(TAG, "Found service instance: %s", ptr_target);
   for (size_t i = 0; i < srv_count; i++)
   {
@@ -239,11 +379,12 @@ void parse_mdns_response(const uint8_t *msg, size_t len, const char *want_servic
     ESP_LOGI(TAG, "  Host: %s  Port: %u", srv[i].target, srv[i].port);
     for (size_t j = 0; j < a_count; j++)
     {
-      if (strcmp(a_rec[j].name, srv[i].target) != 0)
+      if (strcmp(aaaa_rec[j].name, srv[i].target) != 0)
         continue;
-      esp_ip4_addr_t ip4 = {.addr = a_rec[j].addr};
-      ESP_LOGI(TAG, "    IPv4: " IPSTR, IP2STR(&ip4));
-      syslogSrv.IPv4 = ip4;
+      char address[INET6_ADDRSTRLEN] = {};
+      inet6_ntoa_r(*(const ip6_addr_t *)&aaaa_rec[j].addr, address, sizeof(address));
+      ESP_LOGI(TAG, "    IPv6: %s", address);
+      syslogSrv.IPv6 = aaaa_rec[j].addr;
       syslogSrv.port = srv[i].port;
       syslogDiscovered = true;
       write_nvs_data(nvs_key_syslogSrv, &syslogSrv, sizeof(syslogSrv));
@@ -260,55 +401,66 @@ void find_mdns_service(const char *service_name, const char *proto)
 {
   char query_name[128];
   snprintf(query_name, sizeof(query_name), "%s.%s.local", service_name, proto);
+
+  esp_netif_t *netif = get_syslog_netif();
+  if (!netif)
+  {
+    ESP_LOGW(TAG, "No network interface is available for IPv6 mDNS");
+    return;
+  }
+  if (netif == esp_netif_get_handle_from_ifkey("OT_DEF"))
+  {
+#if defined(CONFIG_OPENTHREAD_DNS_CLIENT)
+    find_thread_service(service_name, proto);
+#else
+    ESP_LOGW(TAG, "Thread DNS-SD discovery requires CONFIG_OPENTHREAD_DNS_CLIENT");
+#endif
+    return;
+  }
   ESP_LOGI(TAG, "Querying PTR record for: %s", query_name);
-
-  in_addr_t wifi_if_addr = htonl(INADDR_ANY);
-  esp_netif_t *wifi_netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-  esp_netif_ip_info_t ip_info = {};
-  if (wifi_netif && esp_netif_get_ip_info(wifi_netif, &ip_info) == ESP_OK && ip_info.ip.addr != 0)
+  int if_index = esp_netif_get_netif_impl_index(netif);
+  if (if_index <= 0)
   {
-    wifi_if_addr = ip_info.ip.addr;
+    ESP_LOGW(TAG, "Failed to get network interface index for IPv6 mDNS");
+    return;
   }
-  else
-  {
-    ESP_LOGI(TAG, "Wi-Fi STA interface has no IP yet, falling back to default interface");
-  }
+  ESP_LOGD(TAG, "Using network interface index %d for IPv6 mDNS", if_index);
+  const char *mdns_addr = kMdnsLinkLocalAddr;
+  ESP_LOGD(TAG, "Using link-local mDNS multicast address %s", mdns_addr);
 
-  int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  int sock = socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
   if (sock < 0)
   {
     ESP_LOGW(TAG, "Failed to create socket (errno %d)", errno);
     return;
   }
+  ESP_LOGD(TAG, "Created IPv6 mDNS socket %d", sock);
 
-  int reuse = 1;
-  setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
-  setsockopt(sock, IPPROTO_IP, IP_MULTICAST_IF, &wifi_if_addr, sizeof(wifi_if_addr));
+  if (setsockopt(sock, IPPROTO_IPV6, IPV6_MULTICAST_IF, &if_index, sizeof(if_index)) < 0)
+  {
+    ESP_LOGW(TAG, "Failed to select mDNS multicast interface (errno %d)", errno);
+    close(sock);
+    return;
+  }
 
-  struct sockaddr_in local_addr = {};
-  local_addr.sin_family = AF_INET;
-  local_addr.sin_port = htons(kMdnsPort);
-  local_addr.sin_addr.s_addr = htonl(INADDR_ANY);
+  struct sockaddr_in6 local_addr = {};
+  local_addr.sin6_family = AF_INET6;
   if (bind(sock, (struct sockaddr *)&local_addr, sizeof(local_addr)) < 0)
   {
     ESP_LOGW(TAG, "Failed to bind socket (errno %d)", errno);
     close(sock);
     return;
   }
-
-  struct ip_mreq mreq = {};
-  mreq.imr_multiaddr.s_addr = inet_addr(kMdnsAddr);
-  mreq.imr_interface.s_addr = wifi_if_addr;
-  if (setsockopt(sock, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq)) < 0)
-  {
-    ESP_LOGW(TAG, "Failed to join multicast group (errno %d)", errno);
-    close(sock);
-    return;
-  }
+  ESP_LOGD(TAG, "Bound IPv6 mDNS socket %d to an ephemeral port", sock);
 
   // Build and send the PTR query packet.
   uint8_t packet[256] = {0};
-  // Header: ID=0, flags=0 (standard query), QDCOUNT=1, rest=0.
+  // Queries from an ephemeral port request a legacy unicast response.
+  uint16_t query_id = static_cast<uint16_t>(esp_random());
+  if (query_id == 0)
+    query_id = 1;
+  packet[0] = query_id >> 8;
+  packet[1] = query_id & 0xff;
   packet[5] = 1;
   size_t name_len = encode_name(query_name, &packet[12], sizeof(packet) - 12);
   if (!name_len)
@@ -323,16 +475,18 @@ void find_mdns_service(const char *service_name, const char *proto)
   packet[pos++] = 0x00;
   packet[pos++] = 0x01; // QCLASS = IN
 
-  struct sockaddr_in dest_addr = {};
-  dest_addr.sin_family = AF_INET;
-  dest_addr.sin_port = htons(kMdnsPort);
-  dest_addr.sin_addr.s_addr = inet_addr(kMdnsAddr);
+  struct sockaddr_in6 dest_addr = {};
+  dest_addr.sin6_family = AF_INET6;
+  dest_addr.sin6_port = htons(kMdnsPort);
+  inet6_aton(mdns_addr, &dest_addr.sin6_addr);
+  dest_addr.sin6_scope_id = if_index;
   if (sendto(sock, packet, pos, 0, (struct sockaddr *)&dest_addr, sizeof(dest_addr)) < 0)
   {
     ESP_LOGW(TAG, "Failed to send query (errno %d)", errno);
     close(sock);
     return;
   }
+  ESP_LOGD(TAG, "Sent mDNS PTR query for %s (%u bytes)", query_name, pos);
 
   // Collect replies until the timeout expires.
   uint8_t rx_buf[512];
@@ -359,14 +513,29 @@ void find_mdns_service(const char *service_name, const char *proto)
     int n = recv(sock, rx_buf, sizeof(rx_buf), 0);
     if (n <= 0)
       continue;
+    if (n < 12 || !(rx_buf[2] & 0x80))
+    {
+      ESP_LOGD(TAG, "Ignoring mDNS query or short packet (%d bytes)", n);
+      continue;
+    }
+    if (((rx_buf[0] << 8) | rx_buf[1]) != query_id)
+    {
+      ESP_LOGD(TAG, "Ignoring mDNS response with a different query ID");
+      continue;
+    }
 
     found_any = true;
+    ESP_LOGD(TAG, "Received mDNS response (%d bytes)", n);
     parse_mdns_response(rx_buf, (size_t)n, query_name);
   }
 
   if (!found_any)
   {
     ESP_LOGI(TAG, "No services found for %s", query_name);
+  }
+  else
+  {
+    ESP_LOGD(TAG, "Finished mDNS query for %s", query_name);
   }
 
   close(sock);
@@ -377,6 +546,7 @@ void syslog_discovery_task(void *arg)
   constexpr int kSyslogDiscoveryIntervalMs = 10000;         // retry every 10 seconds until a syslog server is found
   constexpr int kSyslogDiscoveryTimeoutMs = 10 * 60 * 1000; // Abort if not found within 10 minutes
   syslogDiscovered = false;
+  ESP_LOGI(TAG, "Starting syslog discovery task");
 
   // Attempt to read the syslog server information from NVS.
   if (!read_nvs_data(nvs_key_syslogSrv, &syslogSrv, sizeof(syslogSrv)))
@@ -387,18 +557,22 @@ void syslog_discovery_task(void *arg)
   else
   {
     ESP_LOGI(TAG, "Syslog server info read from NVS");
-    ESP_LOGI(TAG, "    IPv4: " IPSTR, IP2STR(&syslogSrv.IPv4));
+    char address[INET6_ADDRSTRLEN] = {};
+    inet6_ntoa_r(*(const ip6_addr_t *)&syslogSrv.IPv6, address, sizeof(address));
+    ESP_LOGI(TAG, "    IPv6: %s", address);
     ESP_LOGI(TAG, "    Port: %u", syslogSrv.port);
   }
 
   _millis_t start = _millis();
   while (!syslogDiscovered)
   {
+    ESP_LOGD(TAG, "Attempting syslog mDNS discovery");
     find_mdns_service("_syslog", "_udp");
     if (syslogDiscovered)
       break;
     if (_millis() - start >= (_millis_t)kSyslogDiscoveryTimeoutMs)
       break;
+    ESP_LOGD(TAG, "Syslog server not found; retrying in %d ms", kSyslogDiscoveryIntervalMs);
     vTaskDelay(pdMS_TO_TICKS(kSyslogDiscoveryIntervalMs));
   }
   if (syslogDiscovered)
@@ -415,10 +589,17 @@ void syslog_discovery_task(void *arg)
 // Runs find_mdns_service() on a background task
 void start_syslog_discovery()
 {
+  static bool discoveryStarted = false;
+  if (discoveryStarted)
+    return;
+  discoveryStarted = true;
   // find_mdns_service()/parse_mdns_response() use sizeable buffers, hence the large stack.
   xTaskCreate(syslog_discovery_task, "syslog_disc", 8192, NULL, tskIDLE_PRIORITY + 1, NULL);
 }
 
+#endif
+
+#ifdef CONFIG_GDO_ENABLE_SYSLOG
 /****************************************************************************
  *
  * We hook the loging functions so we can keep a rolling buffer of log messages
@@ -439,6 +620,13 @@ void start_syslog_discovery()
 
 void syslog_send(char *message, size_t msgLen)
 {
+#if defined(CONFIG_ENABLE_WIFI_STATION) && !defined(CONFIG_ENABLE_MATTER_OVER_THREAD)
+  constexpr int kSendIntervalMs = 10;
+#else
+  // Thread networks are much slower, so throttle syslog sends to avoid overloading the network.
+  constexpr int kSendIntervalMs = 40;
+#endif
+  constexpr int kBufferBackoffMs = 250;
   static int syslog_sock = -1;
 
   if (syslogSrv.port == 0)
@@ -446,7 +634,7 @@ void syslog_send(char *message, size_t msgLen)
 
   if (syslog_sock < 0)
   {
-    syslog_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    syslog_sock = socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
     if (syslog_sock < 0)
     {
       esp_rom_printf("%s: Failed to create syslog socket\n", TAG);
@@ -475,12 +663,16 @@ void syslog_send(char *message, size_t msgLen)
 
   char header[64];
 
-  uint16_t hdrLen = snprintf(header, sizeof(header), "<%u>1 - %s matter-gdo - - - ", syslogPri, deviceIPv4String);
+  uint16_t hdrLen = snprintf(header, sizeof(header), "<%u>1 - - matter-gdo - - - ", syslogPri);
 
-  struct sockaddr_in dest_addr = {};
-  dest_addr.sin_family = AF_INET;
-  dest_addr.sin_port = htons(syslogSrv.port);
-  dest_addr.sin_addr.s_addr = syslogSrv.IPv4.addr;
+  struct sockaddr_in6 dest_addr = {};
+  dest_addr.sin6_family = AF_INET6;
+  dest_addr.sin6_port = htons(syslogSrv.port);
+  memcpy(&dest_addr.sin6_addr, &syslogSrv.IPv6, sizeof(dest_addr.sin6_addr));
+  esp_netif_t *netif = get_syslog_netif();
+  dest_addr.sin6_scope_id = netif ? esp_netif_get_netif_impl_index(netif) : 0;
+  char address[INET6_ADDRSTRLEN] = {};
+  inet6_ntoa_r(*(const ip6_addr_t *)&syslogSrv.IPv6, address, sizeof(address));
 
   struct iovec iov[2] = {};
   iov[0].iov_base = (void *)header;
@@ -494,8 +686,16 @@ void syslog_send(char *message, size_t msgLen)
   msg.msg_iov = iov;
   msg.msg_iovlen = 2;
 
-  sendmsg(syslog_sock, &msg, 0);
-  vTaskDelay(pdMS_TO_TICKS(20)); // Avoid flooding the network stack
+  int delayMs = kSendIntervalMs;
+  if (sendmsg(syslog_sock, &msg, 0) < 0)
+  {
+    int sendError = errno;
+    esp_rom_printf("%s: Failed to send syslog message (errno %d)\n", TAG, sendError);
+    if (sendError == ENOMEM || sendError == ENOBUFS)
+      delayMs = kBufferBackoffMs;
+  }
+
+  vTaskDelay(pdMS_TO_TICKS(delayMs));
 }
 
 // Task responsible for sending log messages to the syslog server. It waits for
@@ -539,11 +739,12 @@ void syslog_sender_task(void *arg)
         }
 
         size_t l = nl - p + 1;
+        size_t copyLen = std::min(l, sizeof(buf) - 1);
         // abort if the message would exceed the buffer size
         if (msgBuffer->tail + l <= sizeof(msgBuffer->buffer))
         {
-          memcpy(buf, p, std::min(l, sizeof(buf) - 1));
-          buf[std::min(l, sizeof(buf) - 1)] = '\0';
+          memcpy(buf, p, copyLen);
+          buf[copyLen] = '\0';
           msgBuffer->tail += l;
         }
         else
@@ -553,7 +754,7 @@ void syslog_sender_task(void *arg)
         }
 
         xSemaphoreGiveRecursive(logMutex);
-        syslog_send(buf, l);
+        syslog_send(buf, copyLen);
       }
     }
 
@@ -616,7 +817,7 @@ void syslog_sender_task(void *arg)
     }
   }
 }
-#endif // defined(CONFIG_GDO_ENABLE_SYSLOG) && defined(CHIP_DEVICE_CONFIG_ENABLE_WIFI_STATION)
+#endif // CONFIG_GDO_ENABLE_SYSLOG
 
 // Hook function for ESP logging. Captures log messages, stores them in a rolling buffer,
 // and notifies the syslog task when a complete line is available.
@@ -674,14 +875,14 @@ int esp_log_hook(const char *fmt, va_list args)
     msgBuffer->head += len;
   }
   msgBuffer->buffer[msgBuffer->head] = 0; // null terminate
-#if defined(CONFIG_GDO_ENABLE_SYSLOG) && defined(CHIP_DEVICE_CONFIG_ENABLE_WIFI_STATION)
+#ifdef CONFIG_GDO_ENABLE_SYSLOG
   // Only notify the syslog task if the line ends with a newline character.  Some logs come in without a newline at the end and
   // are immediately followed by another log message, so we only notify when a full line is available.
   if (lineBuffer[len - 1] == '\n')
   {
     xTaskNotify(syslogTask, 0, eSetValueWithOverwrite);
   }
-#endif // defined(CONFIG_GDO_ENABLE_SYSLOG) && defined(CHIP_DEVICE_CONFIG_ENABLE_WIFI_STATION)
+#endif // CONFIG_GDO_ENABLE_SYSLOG
   xSemaphoreGiveRecursive(logMutex);
 
   return written;
@@ -726,9 +927,9 @@ void app_log_init()
   msgBuffer->head = 0;
   msgBuffer->tail = 0;
 
-#if defined(CONFIG_GDO_ENABLE_SYSLOG) && defined(CHIP_DEVICE_CONFIG_ENABLE_WIFI_STATION)
+#ifdef CONFIG_GDO_ENABLE_SYSLOG
   xTaskCreate(syslog_sender_task, "syslog_send", 4096, NULL, tskIDLE_PRIORITY + 1, &syslogTask);
-#endif // defined(CONFIG_GDO_ENABLE_SYSLOG) && defined(CHIP_DEVICE_CONFIG_ENABLE_WIFI_STATION)
+#endif // CONFIG_GDO_ENABLE_SYSLOG
 
   old_vprintf = esp_log_set_vprintf(esp_log_hook);
   chip::Logging::SetLogRedirectCallback(chipLogger);
