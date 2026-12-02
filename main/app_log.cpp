@@ -624,9 +624,9 @@ void syslog_send(char *message, size_t msgLen)
   constexpr int kSendIntervalMs = 10;
 #else
   // Thread networks are much slower, so throttle syslog sends to avoid overloading the network.
-  constexpr int kSendIntervalMs = 40;
+  constexpr int kSendIntervalMs = 50;
 #endif
-  constexpr int kBufferBackoffMs = 250;
+  constexpr int kBufferBackoffMs = 500;
   static int syslog_sock = -1;
 
   if (syslogSrv.port == 0)

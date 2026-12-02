@@ -37,6 +37,7 @@
 #include <app/clusters/mode-select-server/supported-modes-manager.h>
 #include <app/clusters/occupancy-sensor-server/OccupancySensingCluster.h>
 #include <app/clusters/time-synchronization-server/DefaultTimeSyncDelegate.h>
+#include <app/reporting/reporting.h>
 #include <platform/CHIPDeviceLayer.h>
 #include <platform/ESP32/ESP32FactoryDataProvider.h>
 
@@ -98,6 +99,8 @@ static bool calibrating = false;
 static uint32_t expected_calibration_ms = 0;
 static constexpr const uint32_t DEFAULT_EXPECTED_CALIBRATION_MS = 120 * 1000;
 static esp_err_t matter_start_calibration(bool automatic); // defined after closure_delegate
+
+static char gdo_mode[65] = "GDO Mode not yet determined";
 
 /****************************************************************************
  * Callbacks
@@ -879,6 +882,17 @@ public:
     VerifyOrReturnError(len > 0 && static_cast<size_t>(len) < bufSize, CHIP_ERROR_BUFFER_TOO_SMALL);
     return CHIP_NO_ERROR;
   }
+
+  CHIP_ERROR GetProductLabel(char *buf, size_t bufSize) override
+  {
+    VerifyOrReturnError(buf != nullptr && bufSize > 0, CHIP_ERROR_INVALID_ARGUMENT);
+
+    size_t len = std::strlen(gdo_mode);
+    VerifyOrReturnError(len + 1 <= bufSize, CHIP_ERROR_BUFFER_TOO_SMALL);
+    ESP_LOGI(TAG, "Product Label: %s (size %d)", gdo_mode, static_cast<int>(bufSize));
+    std::memcpy(buf, gdo_mode, len + 1);
+    return CHIP_NO_ERROR;
+  }
 };
 static GdoDeviceInstanceInfoProvider device_info_provider;
 
@@ -907,7 +921,7 @@ extern void matter_comms_init()
   // Update the Basic Information cluster on endpoint 0.
 
   char product_url[] = "https://github.com/dkerr64/matter-gdo";
-  char product_label[] = "GDO Prototype";
+  char product_label[] = "GDO";
   char serial_number[] = "000000000000";
   // The above values are not actually used... URL and label are set in the factory partition,
   // and serial number is set by the device instance info provider.  But the attributes need to
@@ -1080,8 +1094,10 @@ static void set_main_state(MainStateEnum context)
 {
   CHIP_ERROR err = CHIP_NO_ERROR;
   MainStateEnum state = control_cluster->GetMainState();
-  ESP_LOGD(TAG, "Main state: %s, change to: %s", ENUM_NAME(state), ENUM_NAME(context));
-
+  if (state != context)
+  {
+    ESP_LOGD(TAG, "Main state: %s, change to: %s", ENUM_NAME(state), ENUM_NAME(context));
+  }
   err = control_cluster->SetMainState(context);
   if (err != CHIP_NO_ERROR)
   {
@@ -1094,7 +1110,12 @@ static void set_current_state(CurrentPositionEnum context)
   CHIP_ERROR err = CHIP_NO_ERROR;
   Nullable<GenericOverallCurrentState> state = control_cluster->GetOverallCurrentState();
   CurrentPositionEnum position = (!state.IsNull()) ? state.Value().position.Value().Value() : CurrentPositionEnum::kUnknownEnumValue;
-  ESP_LOGD(TAG, "Current position: %s, change to: %s (%u%%)", ENUM_NAME(position), ENUM_NAME(context), gdo_status.door_position / 100);
+  static uint32_t previous_door_position = UINT32_MAX;
+  if (position != context || previous_door_position != gdo_status.door_position)
+  {
+    ESP_LOGD(TAG, "Current position: %s, change to: %s (%u%%)", ENUM_NAME(position), ENUM_NAME(context), gdo_status.door_position / 100);
+    previous_door_position = gdo_status.door_position;
+  }
 
   if (context == CurrentPositionEnum::kUnknownEnumValue)
   {
@@ -1121,8 +1142,10 @@ static void set_overall_target_state(TargetPositionEnum context)
   CHIP_ERROR err = CHIP_NO_ERROR;
   Nullable<GenericOverallTargetState> state = control_cluster->GetOverallTargetState();
   TargetPositionEnum position = (!state.IsNull()) ? state.Value().position.Value().Value() : TargetPositionEnum::kUnknownEnumValue;
-  ESP_LOGD(TAG, "Target position: %s, change to: %s", ENUM_NAME(position), ENUM_NAME(context));
-
+  if (position != context)
+  {
+    ESP_LOGD(TAG, "Target position: %s, change to: %s", ENUM_NAME(position), ENUM_NAME(context));
+  }
   if (context == TargetPositionEnum::kUnknownEnumValue)
   {
     if ((err = control_cluster->SetOverallTargetState(Nullable<GenericOverallTargetState>(chip::NullOptional))) == CHIP_NO_ERROR)
@@ -1154,6 +1177,19 @@ esp_err_t matter_set_mode(uint8_t mode)
   esp_matter_attr_val_t value = esp_matter_uint8(mode);
 
   return attribute::set_val(mode_select_endpoint_id, ModeSelect::Id, ModeSelect::Attributes::CurrentMode::Id, &value);
+}
+
+esp_err_t matter_notify_product_label_change(const char *product_label)
+{
+  strlcpy(gdo_mode, product_label, sizeof(gdo_mode));
+  if (!matter_comms_init_done)
+    return ESP_OK;
+
+  // Acquire the CHIP stack lock when calling from outside the Matter event loop task
+  esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
+  ConcreteAttributePath path(0, BasicInformation::Id, BasicInformation::Attributes::ProductLabel::Id);
+  MatterReportingAttributeChangeCallback(path);
+  return ESP_OK;
 }
 
 esp_err_t matter_notify_light_state(bool light_on)

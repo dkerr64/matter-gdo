@@ -34,7 +34,6 @@ using namespace chip::app::Clusters::ClosureDimension;
 #error "CONFIG_GDO_UART_RX_PIN not defined, run menuconfig"
 #endif
 
-
 static constexpr char *TAG = "app_driver_gdo";
 bool gdo_comms_init_done = false;
 
@@ -77,7 +76,11 @@ static void gdo_event_handler(const gdo_status_t *status, gdo_cb_event_t event, 
       ESP_LOGI(TAG, "Client ID: %" PRIu32 ", Rolling code: %" PRIu32, gdo_status.client_id, gdo_status.rolling_code);
     }
 
-    if (!gdo_status.synced)
+    if (gdo_status.synced)
+    {
+      matter_notify_product_label_change(gdo_protocol_type_to_string(gdo_status.protocol));
+    }
+    else
     {
       if (gdo_set_rolling_code(gdo_status.rolling_code + 100) != ESP_OK)
       {

@@ -30,3 +30,4 @@ extern esp_err_t matter_notify_lock_state(bool lock_on);
 extern esp_err_t matter_notify_occupancy_state(bool occupied);
 extern esp_err_t matter_notify_obstruction_state(bool obstructed);
 extern esp_err_t matter_set_mode(uint8_t mode);
+extern esp_err_t matter_notify_product_label_change(const char *product_label);
