@@ -22,15 +22,11 @@
 // Our project include files...
 #include "app_driver_gdo.h"
 #include "app_log.h"
-#include "app_utils.h"
 #include "app_matter_comms.h"
+#include "app_utils.h"
 
 static constexpr const char *TAG = "app_utils";
 static bool sntp_init_done = false;
-
-// If known, store the device's IPv4 address here
-ip4_addr_t deviceIPv4Address = {};
-char deviceIPv4String[INET_ADDRSTRLEN] = "000.000.000.000";
 
 time_t clockSet = 0;
 
@@ -128,12 +124,21 @@ void initialize_sntp()
     return;
 
   sntp_init_done = true;
-  constexpr const uint32_t k_sync_interval_ms = 60U * 60U * 1000U;
-  ESP_LOGI(TAG, "Initialize SNTP with server: %s and sync interval: %lu minutes", NTP_SERVER, k_sync_interval_ms / 60 / 1000);
+  constexpr const uint32_t k_sync_interval_ms = 60U * 60U * 1000U; // Set sync interval to 1 hour
   esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
+#ifdef NTP_IPV6_ADDRESS
+  ESP_LOGI(TAG, "Initialize SNTP with server: %s and sync interval: %lu minutes", NTP_IPV6_ADDRESS, k_sync_interval_ms / 60 / 1000);
+  ip_addr_t ip6;
+  if (ipaddr_aton(NTP_IPV6_ADDRESS, &ip6))
+  {
+    esp_sntp_setserver(0, &ip6);
+  }
+#else
+  ESP_LOGI(TAG, "Initialize SNTP with server: %s and sync interval: %lu minutes", NTP_SERVER, k_sync_interval_ms / 60 / 1000);
   esp_sntp_setservername(0, NTP_SERVER);
+#endif
   esp_sntp_set_time_sync_notification_cb(on_sntp_time_sync);
-  esp_sntp_set_sync_interval(k_sync_interval_ms); // Set sync interval to 1 hour
+  esp_sntp_set_sync_interval(k_sync_interval_ms);
   esp_sntp_init();
 }
 

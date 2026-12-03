@@ -38,9 +38,8 @@ extern char *localTimeString(time_t reqTime = 0);
 extern char *toHHMMSSmmm(_millis_t t = _millis());
 extern bool enableNTP;
 extern bool get_auto_timezone();
-#define NTP_SERVER "pool.ntp.org"
-extern ip4_addr_t deviceIPv4Address;
-extern char deviceIPv4String[INET_ADDRSTRLEN];
+//#define NTP_SERVER "time.google.com" // pick one that resolves IPv6 addresses
+#define NTP_IPV6_ADDRESS "2001:4860:4806:8::" // Google's IPv6 NTP server address
 
 #ifdef CONFIG_FREERTOS_USE_TRACE_FACILITY
 extern void printTaskInfo(const char *buf = nullptr);
