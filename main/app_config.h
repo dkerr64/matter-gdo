@@ -14,6 +14,7 @@
 #include <nvs_flash.h>
 
 constexpr const char cfg_logLevel[] = "logLevel";
+constexpr const char cfg_syslogEnabled[] = "syslogEnabled";
 
 constexpr const char nvram_id_code[] = "id_code";
 constexpr const char nvram_rolling[] = "rolling";

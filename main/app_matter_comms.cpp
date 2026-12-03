@@ -32,12 +32,15 @@
 #include <esp_matter_providers.h>
 
 // Connected Home Alliance CHIP include files...
+#include <app/clusters/actions-server/ActionsCluster.h>
 #include <app/clusters/closure-control-server/ClosureControlCluster.h>
 #include <app/clusters/closure-dimension-server/ClosureDimensionCluster.h>
 #include <app/clusters/mode-select-server/supported-modes-manager.h>
 #include <app/clusters/occupancy-sensor-server/OccupancySensingCluster.h>
 #include <app/clusters/time-synchronization-server/DefaultTimeSyncDelegate.h>
 #include <app/reporting/reporting.h>
+#include <clusters/Actions/Enums.h>
+#include <clusters/Actions/Metadata.h>
 #include <platform/CHIPDeviceLayer.h>
 #include <platform/ESP32/ESP32FactoryDataProvider.h>
 
@@ -59,6 +62,7 @@ using namespace chip::app;
 using namespace chip::app::DataModel;
 using namespace chip::app::Clusters;
 using namespace chip::app::Clusters::Globals;
+using namespace chip::app::Clusters::Actions;
 using namespace chip::app::Clusters::ClosureControl;
 using namespace chip::app::Clusters::ClosureDimension;
 using namespace chip::app::Clusters::OccupancySensing;
@@ -424,11 +428,13 @@ static void matter_event_cb(const ChipDeviceEvent *event, intptr_t arg)
         esp_ip6_addr_t addr = sys.Data.IpGotIp6.ip6_info.ip;
         const esp_ip6_addr_type_t type = esp_netif_ip6_get_addr_type(&addr);
         ESP_LOGI(TAG, "ESPSystemEvent: IPv6 address: " IPV6STR " type: %s", IPV62STR(addr), ENUM_NAME(type));
-        initialize_sntp();
-#ifdef CONFIG_GDO_ENABLE_SYSLOG
         if (type == ESP_IP6_ADDR_IS_UNIQUE_LOCAL || type == ESP_IP6_ADDR_IS_GLOBAL)
+        {
+          initialize_sntp();
+#ifdef CONFIG_GDO_ENABLE_SYSLOG
           start_syslog_discovery();
 #endif // CONFIG_GDO_ENABLE_SYSLOG
+        }
       }
       else if (sys.Id == IP_EVENT_STA_GOT_IP)
       {
@@ -802,6 +808,256 @@ static ClosureDelegate closure_delegate;
 static esp_err_t matter_start_calibration(bool automatic) { return closure_delegate.Calibrate(automatic) == chip::Protocols::InteractionModel::Status::Success ? ESP_OK : ESP_FAIL; }
 
 /****************************************************************************
+ * Matter actions cluster delegate...
+ *
+ */
+namespace chip {
+namespace app {
+namespace Clusters {
+
+// Test action IDs
+constexpr uint16_t kTestActionId = 1;
+#ifdef CONFIG_GDO_ENABLE_SYSLOG
+constexpr uint16_t kSyslogActionId = 2;
+#endif // CONFIG_GDO_ENABLE_SYSLOG
+// Test action state tracking
+enum class TestActionState : uint8_t {
+  Stopped = 0,
+  Running = 1,
+  Paused = 2,
+};
+
+static TestActionState test_action_state = TestActionState::Stopped;
+
+#ifdef CONFIG_GDO_ENABLE_SYSLOG
+// Syslog state tracking (not used for action state, just for internal tracking)
+static bool syslog_enabled = false;
+#endif // CONFIG_GDO_ENABLE_SYSLOG
+
+class DeviceActionsDelegate : public Actions::Delegate {
+public:
+  // No actions or endpoint lists are defined yet.
+  CHIP_ERROR ReadActionAtIndex(uint16_t index, Actions::ActionStructStorage &action) override
+  {
+    ESP_LOGI(TAG, "Actions %s called: index %u", __func__, index);
+
+    if (index == 0)
+    {
+      // Map internal TestActionState to Matter ActionStateEnum
+      ActionStateEnum matterState;
+      switch (test_action_state)
+      {
+      case TestActionState::Running:
+        matterState = ActionStateEnum::kActive;
+        break;
+      case TestActionState::Paused:
+        matterState = ActionStateEnum::kPaused;
+        break;
+      case TestActionState::Stopped:
+      default:
+        matterState = ActionStateEnum::kInactive;
+        break;
+      }
+
+      // Populate the action metadata
+      action.Set(kTestActionId,                    // actionID = 1
+                 CharSpan::fromCharString("Test"), // action name
+                 ActionTypeEnum::kOther,           // action type
+                 0,                                // endpointListID (0 = whole device)
+                 BitMask<CommandBits>(CommandBits::kStartAction, CommandBits::kStopAction, CommandBits::kPauseAction),
+                 matterState // current state (synced with test_action_state)
+      );
+
+      ESP_LOGI(TAG, "Returning Test action (ID:%u, Name:Test, State:%u)", kTestActionId, static_cast<uint8_t>(matterState));
+
+      return CHIP_NO_ERROR;
+    }
+#ifdef CONFIG_GDO_ENABLE_SYSLOG
+    if (index == 1)
+    {
+      // Syslog action - use Inactive/Active to represent disabled/enabled
+      ActionStateEnum matterState = syslog_enabled ? ActionStateEnum::kActive : ActionStateEnum::kInactive;
+
+      action.Set(kSyslogActionId,                    // actionID = 2
+                 CharSpan::fromCharString("Syslog"), // action name
+                 ActionTypeEnum::kOther,             // action type
+                 0,                                  // endpointListID (0 = whole device)
+                 BitMask<CommandBits>(CommandBits::kEnableAction, CommandBits::kDisableAction),
+                 matterState // Inactive = disabled, Active = enabled
+      );
+
+      ESP_LOGI(TAG, "Returning Syslog action (ID:%u, Name:Syslog, State:%u)", kSyslogActionId, static_cast<uint8_t>(matterState));
+
+      return CHIP_NO_ERROR;
+    }
+#endif // CONFIG_GDO_ENABLE_SYSLOG
+    return CHIP_ERROR_PROVIDER_LIST_EXHAUSTED;
+  }
+  CHIP_ERROR ReadEndpointListAtIndex(uint16_t index, Actions::EndpointListStorage &) override
+  {
+    ESP_LOGI(TAG, "Actions %s called: index %u", __func__, index);
+    return CHIP_ERROR_PROVIDER_LIST_EXHAUSTED;
+  }
+  bool HaveActionWithId(uint16_t action_id, uint16_t &) override
+  {
+    ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
+#ifdef CONFIG_GDO_ENABLE_SYSLOG
+    return action_id == kTestActionId || action_id == kSyslogActionId;
+#else
+    return action_id == kTestActionId;
+#endif // CONFIG_GDO_ENABLE_SYSLOG
+  }
+
+  MatterStatus HandleInstantAction(uint16_t action_id, Optional<uint32_t>) override
+  {
+    ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
+    return MatterStatus::UnsupportedCommand;
+  }
+
+  MatterStatus HandleInstantActionWithTransition(uint16_t action_id, uint16_t, Optional<uint32_t>) override
+  {
+    ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
+    return MatterStatus::UnsupportedCommand;
+  }
+
+  MatterStatus HandleStartAction(uint16_t action_id, Optional<uint32_t>) override
+  {
+    ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
+    if (action_id == kTestActionId)
+    {
+      test_action_state = TestActionState::Running;
+      ESP_LOGI(TAG, "Test action started - state is now RUNNING");
+      return MatterStatus::Success;
+    }
+    return MatterStatus::UnsupportedCommand;
+  }
+
+  MatterStatus HandleStartActionWithDuration(uint16_t action_id, uint32_t, Optional<uint32_t>) override
+  {
+    ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
+    return MatterStatus::UnsupportedCommand;
+  }
+
+  MatterStatus HandleStopAction(uint16_t action_id, Optional<uint32_t>) override
+  {
+    ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
+    if (action_id == kTestActionId)
+    {
+      test_action_state = TestActionState::Stopped;
+      ESP_LOGI(TAG, "Test action stopped - state is now STOPPED");
+      return MatterStatus::Success;
+    }
+    return MatterStatus::UnsupportedCommand;
+  }
+
+  MatterStatus HandlePauseAction(uint16_t action_id, Optional<uint32_t>) override
+  {
+    ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
+    if (action_id == kTestActionId)
+    {
+      test_action_state = TestActionState::Paused;
+      ESP_LOGI(TAG, "Test action paused - state is now PAUSED");
+      return MatterStatus::Success;
+    }
+    return MatterStatus::UnsupportedCommand;
+  }
+
+  MatterStatus HandlePauseActionWithDuration(uint16_t action_id, uint32_t, Optional<uint32_t>) override
+  {
+    ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
+    return MatterStatus::UnsupportedCommand;
+  }
+
+  MatterStatus HandleResumeAction(uint16_t action_id, Optional<uint32_t>) override
+  {
+    ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
+    return MatterStatus::UnsupportedCommand;
+  }
+
+  MatterStatus HandleEnableAction(uint16_t action_id, Optional<uint32_t>) override
+  {
+    ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
+#ifdef CONFIG_GDO_ENABLE_SYSLOG
+    if (action_id == kSyslogActionId)
+    {
+      syslog_enabled = true;
+      app_log_set_syslog_enabled(true);
+      write_nvs_int(cfg_syslogEnabled, 1);
+      ESP_LOGI(TAG, "Logging to Syslog server enabled at %s", localTimeString());
+      return MatterStatus::Success;
+    }
+#endif // CONFIG_GDO_ENABLE_SYSLOG
+    return MatterStatus::UnsupportedCommand;
+  }
+
+  MatterStatus HandleEnableActionWithDuration(uint16_t action_id, uint32_t, Optional<uint32_t>) override
+  {
+    ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
+    return MatterStatus::UnsupportedCommand;
+  }
+
+  MatterStatus HandleDisableAction(uint16_t action_id, Optional<uint32_t>) override
+  {
+    ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
+#ifdef CONFIG_GDO_ENABLE_SYSLOG
+    if (action_id == kSyslogActionId)
+    {
+      ESP_LOGI(TAG, "Logging to Syslog server disabled at %s", localTimeString());
+      syslog_enabled = false;
+      app_log_set_syslog_enabled(false);
+      write_nvs_int(cfg_syslogEnabled, static_cast<int32_t>(0));
+      return MatterStatus::Success;
+    }
+#endif // CONFIG_GDO_ENABLE_SYSLOG
+    return MatterStatus::UnsupportedCommand;
+  }
+
+  MatterStatus HandleDisableActionWithDuration(uint16_t action_id, uint32_t, Optional<uint32_t>) override
+  {
+    ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
+    return MatterStatus::UnsupportedCommand;
+  }
+};
+} // namespace Clusters
+} // namespace app
+} // namespace chip
+
+static DeviceActionsDelegate gActionsDelegate;
+static LazyRegisteredServerCluster<ActionsCluster> actions_server;
+
+static void actions_state_init()
+{
+  // Sync syslog enabled state from app_log
+#ifdef CONFIG_GDO_ENABLE_SYSLOG
+  syslog_enabled = app_log_is_syslog_enabled();
+  ESP_LOGI(TAG, "Syslog action state synced: %s", syslog_enabled ? "enabled" : "disabled");
+#endif
+}
+
+static void actions_server_init(chip::EndpointId endpoint_id)
+{
+  if (!actions_server.IsConstructed())
+  {
+    actions_server.Create(endpoint_id, gActionsDelegate);
+    actions_state_init();
+  }
+
+  CHIP_ERROR err = esp_matter::data_model::provider::get_instance().registry().Register(actions_server.Registration());
+  ABORT_APP_ON_FAILURE(err == CHIP_NO_ERROR, ESP_LOGE(TAG, "Failed to register Actions cluster: %" CHIP_ERROR_FORMAT, err.Format()));
+}
+
+static void actions_server_shutdown(chip::EndpointId, ClusterShutdownType shutdown_type)
+{
+  if (!actions_server.IsConstructed())
+    return;
+
+  CHIP_ERROR err = esp_matter::data_model::provider::get_instance().registry().Unregister(&actions_server.Cluster(), shutdown_type);
+  ABORT_APP_ON_FAILURE(err == CHIP_NO_ERROR, ESP_LOGE(TAG, "Failed to unregister Actions cluster: %" CHIP_ERROR_FORMAT, err.Format()));
+  if (shutdown_type == ClusterShutdownType::kPermanentRemove)
+    actions_server.Destroy();
+}
+
+/****************************************************************************
  * Matter ModeSelect supported nodes manager...
  *
  */
@@ -958,6 +1214,28 @@ extern void matter_comms_init()
     mode_select_config.mode_select.delegate = &mode_select_manager;
     endpoint_t *mode_select_endpoint = mode_select::create(node, &mode_select_config, ENDPOINT_FLAG_DESTROYABLE, NULL);
     mode_select_endpoint_id = endpoint::get_id(mode_select_endpoint);
+    // Add Actions cluster to this endpoint
+    // The SDK's Actions delegate callback uses the codegen provider, not ESP-Matter's provider.
+    cluster_t *actions_cluster = cluster::create(mode_select_endpoint, Actions::Id, CLUSTER_FLAG_SERVER);
+    if (actions_cluster)
+    {
+      ABORT_APP_ON_FAILURE(cluster::set_init_and_shutdown_callbacks(actions_cluster, actions_server_init, actions_server_shutdown) == ESP_OK, ESP_LOGE(TAG, "Failed to set Actions cluster callbacks"));
+      ABORT_APP_ON_FAILURE(cluster::global::attribute::create_feature_map(actions_cluster, 0), ESP_LOGE(TAG, "Failed to create Actions feature map"));
+      ABORT_APP_ON_FAILURE(cluster::global::attribute::create_cluster_revision(actions_cluster, Actions::kRevision), ESP_LOGE(TAG, "Failed to create Actions cluster revision"));
+      ABORT_APP_ON_FAILURE(cluster::actions::attribute::create_action_list(actions_cluster, nullptr, 0, 0), ESP_LOGE(TAG, "Failed to create action list"));
+      ABORT_APP_ON_FAILURE(cluster::actions::attribute::create_endpoint_lists(actions_cluster, nullptr, 0, 0), ESP_LOGE(TAG, "Failed to create endpoint lists"));
+      ABORT_APP_ON_FAILURE(cluster::actions::event::create_action_failed(actions_cluster), ESP_LOGE(TAG, "Failed to create action failed event"));
+      ABORT_APP_ON_FAILURE(cluster::actions::event::create_state_changed(actions_cluster), ESP_LOGE(TAG, "Failed to create action state changed event"));
+      // Create basic actions
+      LOG_ON_FALSE(cluster::actions::command::create_instant_action(actions_cluster), "Failed to create instant action command");
+      LOG_ON_FALSE(cluster::actions::command::create_instant_action_with_transition(actions_cluster), "Failed to create instant action with transition command");
+      // Add other action commands as needed
+      ESP_LOGI(TAG, "Actions cluster added to Mode Select endpoint");
+    }
+    else
+    {
+      ESP_LOGE(TAG, "Failed to create Actions cluster");
+    }
     ESP_LOGI(TAG, "Mode Select cluster created with endpoint_id %d", mode_select_endpoint_id);
   }
 

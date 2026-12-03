@@ -58,6 +58,7 @@ typedef struct syslogServer {
 static syslogServer syslogSrv = {};
 char nvs_key_syslogSrv[] = "syslogSrv6";
 static bool syslogDiscovered = false;
+static bool syslogEnabledFlag = false;
 TaskHandle_t syslogTask = NULL;
 
 static esp_netif_t *get_syslog_netif()
@@ -541,6 +542,8 @@ void find_mdns_service(const char *service_name, const char *proto)
   close(sock);
 }
 
+static bool syslogDiscoveryStarted = false;
+
 void syslog_discovery_task(void *arg)
 {
   constexpr int kSyslogDiscoveryIntervalMs = 10000;         // retry every 10 seconds until a syslog server is found
@@ -582,6 +585,7 @@ void syslog_discovery_task(void *arg)
   else
   {
     ESP_LOGW(TAG, "Syslog discovery task exiting, server not found (stack high water mark: %u bytes)", uxTaskGetStackHighWaterMark(NULL));
+    syslogDiscoveryStarted = false;
   }
   vTaskDelete(NULL);
 }
@@ -589,10 +593,10 @@ void syslog_discovery_task(void *arg)
 // Runs find_mdns_service() on a background task
 void start_syslog_discovery()
 {
-  static bool discoveryStarted = false;
-  if (discoveryStarted)
+  if (syslogDiscoveryStarted || !syslogEnabledFlag)
     return;
-  discoveryStarted = true;
+
+  syslogDiscoveryStarted = true;
   // find_mdns_service()/parse_mdns_response() use sizeable buffers, hence the large stack.
   xTaskCreate(syslog_discovery_task, "syslog_disc", 8192, NULL, tskIDLE_PRIORITY + 1, NULL);
 }
@@ -629,7 +633,7 @@ void syslog_send(char *message, size_t msgLen)
   constexpr int kBufferBackoffMs = 500;
   static int syslog_sock = -1;
 
-  if (syslogSrv.port == 0)
+  if (!syslogEnabledFlag || syslogSrv.port == 0)
     return;
 
   if (syslog_sock < 0)
@@ -878,7 +882,7 @@ int esp_log_hook(const char *fmt, va_list args)
 #ifdef CONFIG_GDO_ENABLE_SYSLOG
   // Only notify the syslog task if the line ends with a newline character.  Some logs come in without a newline at the end and
   // are immediately followed by another log message, so we only notify when a full line is available.
-  if (lineBuffer[len - 1] == '\n')
+  if (lineBuffer[len - 1] == '\n' && syslogEnabledFlag)
   {
     xTaskNotify(syslogTask, 0, eSetValueWithOverwrite);
   }
@@ -914,6 +918,26 @@ void chipLogger(const char *module, uint8_t category, const char *msg, va_list a
   return;
 }
 
+#ifdef CONFIG_GDO_ENABLE_SYSLOG
+bool app_log_is_syslog_enabled() { return syslogEnabledFlag; }
+
+void app_log_set_syslog_enabled(bool enabled)
+{
+  syslogEnabledFlag = enabled;
+
+  if (enabled)
+  {
+    // Try to discover syslog server
+    if (!syslogDiscovered)
+    {
+      start_syslog_discovery();
+    }
+  }
+
+  ESP_LOGI(TAG, "Syslog %s", enabled ? "enabled" : "disabled");
+}
+#endif // CONFIG_GDO_ENABLE_SYSLOG
+
 void app_log_init()
 {
   if (app_log_init_done)
@@ -929,6 +953,9 @@ void app_log_init()
 
 #ifdef CONFIG_GDO_ENABLE_SYSLOG
   xTaskCreate(syslog_sender_task, "syslog_send", 4096, NULL, tskIDLE_PRIORITY + 1, &syslogTask);
+  // Load syslog enabled setting from NVS (default: false/off)
+  syslogEnabledFlag = read_nvs_int(cfg_syslogEnabled, static_cast<int32_t>(0)) != 0;
+  ESP_LOGI(TAG, "Syslog loaded from NVS: %s", syslogEnabledFlag ? "enabled" : "disabled");
 #endif // CONFIG_GDO_ENABLE_SYSLOG
 
   old_vprintf = esp_log_set_vprintf(esp_log_hook);

@@ -36,4 +36,6 @@ extern void app_log_init();
 #ifdef CONFIG_GDO_ENABLE_SYSLOG
 extern void find_mdns_service(const char *service_name, const char *proto);
 extern void start_syslog_discovery();
+extern bool app_log_is_syslog_enabled();
+extern void app_log_set_syslog_enabled(bool enabled);
 #endif // CONFIG_GDO_ENABLE_SYSLOG
