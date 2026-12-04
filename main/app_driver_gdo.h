@@ -11,7 +11,7 @@
 #include <esp_matter_data_model.h>
 
 // Our project include files...
-#include "gdo.h"
+#include <gdo.h>
 
 #ifdef CONFIG_GDO_OBST_INVERTED
 #define GDO_OBST_INVERTED CONFIG_GDO_OBST_INVERTED

@@ -22,6 +22,7 @@
 #include "app_console.h"
 #include "app_driver_gdo.h"
 #include "app_log.h"
+#include "app_matter_closure.h"
 #include "app_matter_comms.h"
 #include <gdo.h>
 

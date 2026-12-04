@@ -17,39 +17,14 @@
 #include <esp_mac.h>
 #include <esp_netif.h>
 
-// ESP-Matter SDK include files...
-#include <clusters/closure_control/integration.h>
-#include <clusters/closure_dimension/integration.h>
-#include <clusters/occupancy_sensing/integration.h>
-#include <clusters/time_synchronization/integration.h>
-#include <esp_matter.h>
-#include <esp_matter_attribute.h>
-#include <esp_matter_cluster.h>
-#include <esp_matter_console.h>
-#include <esp_matter_data_model.h>
-#include <esp_matter_data_model_provider.h>
-#include <esp_matter_ota.h>
-#include <esp_matter_providers.h>
-
-// Connected Home Alliance CHIP include files...
-#include <app/clusters/basic-information/BasicInformationCluster.h>
-#include <app/clusters/closure-control-server/ClosureControlCluster.h>
-#include <app/clusters/closure-dimension-server/ClosureDimensionCluster.h>
-#include <app/clusters/mode-select-server/supported-modes-manager.h>
-#include <app/clusters/occupancy-sensor-server/OccupancySensingCluster.h>
-#include <app/clusters/time-synchronization-server/DefaultTimeSyncDelegate.h>
-#include <app/reporting/reporting.h>
-#include <platform/CHIPDeviceLayer.h>
-#include <platform/ESP32/ESP32FactoryDataProvider.h>
-
 // Our project include files...
 #include "app_config.h"
-#include "app_driver_gdo.h"
 #include "app_log.h"
+#include "app_driver_gdo.h"
 #include "app_matter_actions_cluster.h"
+#include "app_matter_closure.h"
 #include "app_matter_comms.h"
 #include "app_utils.h"
-#include <gdo.h>
 
 // Set namespaces for convenience...
 using namespace esp_matter;
@@ -61,9 +36,6 @@ using namespace chip::app;
 using namespace chip::app::DataModel;
 using namespace chip::app::Clusters;
 using namespace chip::app::Clusters::Globals;
-using namespace chip::app::Clusters::Actions;
-using namespace chip::app::Clusters::ClosureControl;
-using namespace chip::app::Clusters::ClosureDimension;
 using namespace chip::app::Clusters::OccupancySensing;
 
 using namespace chip::app::Clusters::ModeSelect;
@@ -82,8 +54,6 @@ uint16_t lock_endpoint_id = 0;
 uint16_t mode_select_endpoint_id = 0;
 uint16_t occupancy_endpoint_id = 0;
 
-static ClosureControlCluster *control_cluster = nullptr;
-static ClosureDimensionCluster *dimension_cluster = nullptr;
 static OccupancySensingCluster *occupancy_cluster = nullptr;
 
 constexpr uint16_t k_timeout_seconds = 300;
@@ -96,14 +66,7 @@ enum class GdoMode : uint8_t {
   CalibrateAuto = 3,
 };
 
-static TaskHandle_t matter_calibrate_task_handle = nullptr;
-static void matter_calibrate_task(void *arg);
-static bool calibrating = false;
-static uint32_t expected_calibration_ms = 0;
-static constexpr const uint32_t DEFAULT_EXPECTED_CALIBRATION_MS = 120 * 1000;
-static esp_err_t matter_start_calibration(bool automatic); // defined after closure_delegate
-
-static char gdo_mode[65] = "GDO Mode not yet determined";
+char gdo_mode[] = "GDO Mode not yet determined";
 
 /****************************************************************************
  * Callbacks
@@ -471,8 +434,6 @@ static void matter_event_cb(const ChipDeviceEvent *event, intptr_t arg)
 
   case chip::DeviceLayer::DeviceEventType::kDnssdInitialized:
     ESP_LOGI(TAG, "DNS-SD initialized");
-    // We can perform additional actions here if needed after DNS-SD
-    // initialization, such as starting service discovery or advertising.
     break;
 
   case chip::DeviceLayer::DeviceEventType::kServerReady:
@@ -536,275 +497,6 @@ static void matter_event_cb(const ChipDeviceEvent *event, intptr_t arg)
     break;
   }
 }
-
-/****************************************************************************
- * Calibration task for the garage door opener.
- * This task handles the automatic calibration of the garage door opener.
- * It checks the current door status and performs the necessary movements
- * to calibrate the open and close durations.
- */
-static void matter_calibrate_task(void *arg)
-{
-  enum class CalState {
-    kStart,       // Determine initial door state
-    kInitOpening, // Door position unknown, moving to fully open
-    kOpen1,       // Door started closed: open first...
-    kClose2,      // ...then close
-    kClose1,      // Door started open (or was initialized open): close first...
-    kOpen2,       // ...then open
-    kComplete,
-    kFailed
-  };
-  constexpr TickType_t kMoveTimeout = pdMS_TO_TICKS(120 * 1000);
-
-  // Issue a command, then block until a door state notification arrives.
-  // Returns true if the door ended in the expected state.
-  enum class Move { to_open, to_closed };
-  auto move_door = [](Move move) -> bool
-  {
-    const gdo_door_state_t expected = (move == Move::to_open) ? GDO_DOOR_STATE_OPEN : GDO_DOOR_STATE_CLOSED;
-    ulTaskNotifyTake(pdTRUE, 0); // discard any stale notification
-    if (move == Move::to_open)
-      gdo_door_open();
-    else
-      gdo_door_close();
-    if (ulTaskNotifyTake(pdTRUE, kMoveTimeout) == 0)
-    {
-      ESP_LOGE(TAG, "Calibration timed out waiting for door to be %s", ENUM_NAME(expected));
-      return false;
-    }
-    if (gdo_status.door != expected)
-    {
-      ESP_LOGE(TAG, "Calibration expected door %s but got %s", ENUM_NAME(expected), ENUM_NAME(gdo_status.door));
-      return false;
-    }
-    return true;
-  };
-
-  calibrating = true;
-  CalState state = CalState::kStart;
-
-  while (state != CalState::kComplete && state != CalState::kFailed)
-  {
-    switch (state)
-    {
-    case CalState::kStart:
-      if (gdo_status.door == GDO_DOOR_STATE_CLOSED)
-      {
-        ESP_LOGI(TAG, "Door is fully closed, calibrating open then close");
-        state = CalState::kOpen1;
-      }
-      else if (gdo_status.door == GDO_DOOR_STATE_OPEN)
-      {
-        ESP_LOGI(TAG, "Door is fully open, calibrating close then open");
-        state = CalState::kClose1;
-      }
-      else
-      {
-        ESP_LOGI(TAG, "Door position unknown, moving to fully open first");
-        state = CalState::kInitOpening;
-      }
-      break;
-    case CalState::kInitOpening:
-      state = move_door(Move::to_open) ? CalState::kClose1 : CalState::kFailed;
-      break;
-    case CalState::kOpen1:
-      state = move_door(Move::to_open) ? CalState::kClose2 : CalState::kFailed;
-      break;
-    case CalState::kClose2:
-      state = move_door(Move::to_closed) ? CalState::kComplete : CalState::kFailed;
-      break;
-    case CalState::kClose1:
-      state = move_door(Move::to_closed) ? CalState::kOpen2 : CalState::kFailed;
-      break;
-    case CalState::kOpen2:
-      state = move_door(Move::to_open) ? CalState::kComplete : CalState::kFailed;
-      break;
-    default:
-      state = CalState::kFailed;
-      break;
-    }
-  }
-
-  if (state == CalState::kComplete)
-    ESP_LOGI(TAG, "Calibration complete");
-  else
-    ESP_LOGE(TAG, "Calibration failed");
-
-  calibrating = false;
-  matter_notify_door_state(gdo_status.door);
-
-  vTaskDelete(NULL);
-}
-
-/****************************************************************************
- * Matter closure cluster delegate...
- *
- */
-namespace chip {
-namespace app {
-namespace Clusters {
-
-using MatterStatus = Protocols::InteractionModel::Status;
-using MatterElapsedS = ElapsedS;
-
-class ClosureDelegate : public ClosureControlClusterDelegate, public ClosureDimensionClusterDelegate {
-private:
-  static constexpr char *TAG = "app_matter_closure";
-
-public:
-  MatterStatus HandleStopCommand() override
-  {
-    ESP_LOGI(TAG, "HandleStopCommand called");
-    gdo_door_stop();
-    return MatterStatus::Success;
-  }
-
-  MatterStatus HandleMoveToCommand(const Optional<TargetPositionEnum> &position, const Optional<bool> &latch, const Optional<ThreeLevelAutoEnum> &speed) override
-  {
-    if (position.HasValue())
-    {
-      switch (position.Value())
-      {
-      case TargetPositionEnum::kMoveToFullyClosed:
-        ESP_LOGI(TAG, "Target position: kMoveToFullyClosed");
-        gdo_door_close();
-        break;
-      case TargetPositionEnum::kMoveToFullyOpen:
-        ESP_LOGI(TAG, "Target position: kMoveToFullyOpen");
-        gdo_door_open();
-        break;
-      case TargetPositionEnum::kMoveToPedestrianPosition:
-        ESP_LOGW(TAG, "TODO: Unsupported Target position: kMoveToPedestrianPosition");
-        break;
-      case TargetPositionEnum::kMoveToVentilationPosition:
-        ESP_LOGW(TAG, "TODO: Unsupported Target position: kMoveToVentilationPosition");
-        break;
-      case TargetPositionEnum::kMoveToSignaturePosition:
-        ESP_LOGW(TAG, "TODO: Target position: kMoveToSignaturePosition");
-        break;
-      default:
-        ESP_LOGW(TAG, "Unknown target position");
-        break;
-      }
-    }
-    // We should set translation direction to upward or downward
-    // need to handle open/close/signature positions
-    return MatterStatus::Success;
-  }
-
-  MatterStatus HandleCalibrateCommand() override { return Calibrate(false); }
-
-  MatterStatus Calibrate(bool automatic)
-  {
-    // Record the pre-calibration open and close durations, using the other if one is not available.
-    // Multiply by 2 to account for a full open and close cycle plus some wiggle room
-    expected_calibration_ms = ((gdo_status.open_ms ? gdo_status.open_ms : gdo_status.close_ms) + (gdo_status.close_ms ? gdo_status.close_ms : gdo_status.open_ms)) * 2;
-    expected_calibration_ms = automatic ? expected_calibration_ms ? expected_calibration_ms : DEFAULT_EXPECTED_CALIBRATION_MS : 0;
-    // A simple calibration just resets the open and close durations and history.
-    // The next time the door moves, it will record new durations.
-    ESP_LOGI(TAG, "Starting calibration, expected duration %u seconds", (expected_calibration_ms + 500) / 1000);
-    gdo_set_open_duration(0);
-    gdo_set_close_duration(0);
-    write_nvs_int(nvram_open_history, (int32_t)0);
-    write_nvs_int(nvram_close_history, (int32_t)0);
-    if (automatic)
-    {
-      if (!IsReadyToMove())
-      {
-        ESP_LOGE(TAG, "Door is not ready to move for automatic calibration");
-        return MatterStatus::Failure;
-      }
-#if defined(CONFIG_FREERTOS_UNICORE) || defined(NO_CORE_PINNING)
-      if (xTaskCreate(matter_calibrate_task, "matter_calibrate_task", 4096, NULL, 14, &matter_calibrate_task_handle) != pdPASS)
-#else
-      if (xTaskCreatePinnedToCore(matter_calibrate_task, "matter_calibrate_task", 4096, NULL, 14, &matter_calibrate_task_handle, 1) != pdPASS)
-#endif
-      {
-        ESP_LOGE(TAG, "Failed to start calibration task");
-        return MatterStatus::Failure;
-      }
-    }
-    return MatterStatus::Success;
-  }
-
-  bool IsReadyToMove() override
-  {
-    gdo_get_status(&gdo_status);
-    // Door must not be obstructed and must be in OPEN/CLOSED/STOPPED state
-    if (gdo_status.obstruction != GDO_OBSTRUCTION_STATE_CLEAR)
-      return false;
-    if (gdo_status.door == GDO_DOOR_STATE_OPEN)
-      return true;
-    if (gdo_status.door == GDO_DOOR_STATE_CLOSED)
-      return true;
-    if (gdo_status.door == GDO_DOOR_STATE_STOPPED)
-      return true;
-
-    return false;
-  }
-
-  MatterElapsedS GetCalibrationCountdownTime() override
-  {
-    // We don't know exactly how long the calibration will take, so we estimate it as twice
-    // the sum of previous recorded open and close durations (if known, else will be zero)
-    ESP_LOGD(TAG, "GetCalibrationCountdownTime called, using %u ms", expected_calibration_ms);
-    return MatterElapsedS((expected_calibration_ms + 500) / 1000);
-  }
-
-  MatterElapsedS GetMovingCountdownTime() override
-  {
-    Nullable<GenericOverallTargetState> state = control_cluster->GetOverallTargetState();
-    TargetPositionEnum position = (!state.IsNull()) ? state.Value().position.Value().Value() : TargetPositionEnum::kUnknownEnumValue;
-    if (position == TargetPositionEnum::kMoveToFullyOpen)
-    {
-      ESP_LOGD(TAG, "GetMovingCountdownTime called, expected open duration %u ms", gdo_status.open_ms);
-      return MatterElapsedS((gdo_status.open_ms + 500) / 1000);
-    }
-    else if (position == TargetPositionEnum::kMoveToFullyClosed)
-    {
-      ESP_LOGD(TAG, "GetMovingCountdownTime called, expected close duration %u ms", gdo_status.close_ms);
-      return MatterElapsedS((gdo_status.close_ms + 500) / 1000);
-    }
-    else
-    {
-      ESP_LOGW(TAG, "GetMovingCountdownTime called but target position invalid");
-      return MatterElapsedS(0);
-    }
-  }
-
-  MatterElapsedS GetWaitingForMotionCountdownTime() override
-  {
-    // If we have a delay before starting to open or close the door then we should report the length of that delay here.
-    // Examples would be a timed delay (with beeping / light flashing)before the door starts moving after receiving a command.
-    // TODO: Currently, we don't have such information, so we return 0.
-    ESP_LOGD(TAG, "GetWaitingForMotionCountdownTime called");
-    return MatterElapsedS(0);
-  }
-
-  MatterStatus HandleSetTarget(const Optional<Percent100ths> &position, const Optional<bool> &latch, const Optional<ThreeLevelAutoEnum> &speed) override
-  {
-    if (position.HasValue())
-    {
-      ESP_LOGW(TAG, "TODO: HandleSetTarget called with value %d", position.Value());
-    }
-    return MatterStatus::Success;
-  }
-
-  MatterStatus HandleStep(const StepDirectionEnum &direction, const uint16_t &numberOfSteps, const Optional<ThreeLevelAutoEnum> &speed) override
-  {
-    ESP_LOGW(TAG, "TODO: HandleStep called with direction %s", ENUM_NAME(direction));
-    return MatterStatus::Success;
-  }
-};
-
-} // namespace Clusters
-} // namespace app
-} // namespace chip
-
-static ClosureDelegate closure_delegate;
-
-static esp_err_t matter_start_calibration(bool automatic) { return closure_delegate.Calibrate(automatic) == chip::Protocols::InteractionModel::Status::Success ? ESP_OK : ESP_FAIL; }
 
 /****************************************************************************
  * Matter ModeSelect supported nodes manager...
@@ -950,6 +642,11 @@ extern void matter_comms_init()
   cluster::time_synchronization::feature::time_zone::add(time_sync_cluster, &tz_cfg);
   ESP_LOGI(TAG, "Time Synchronization Cluster initialized!");
 
+   // Add Actions cluster to this endpoint
+  cluster_t *actions_cluster = cluster::create(root_node_ep, Actions::Id, CLUSTER_FLAG_SERVER);
+  app_matter_actions_cluster_create(actions_cluster);
+  ESP_LOGI(TAG, "Actions cluster added to Mode Select endpoint");
+
   // ENDPOINT CREATION.
   // The order we create these determine the endpoint IDs assigned to each cluster.  Don't change order as
   // it may affect clients (in particular if anyone created scripts with chip-tool)
@@ -961,17 +658,12 @@ extern void matter_comms_init()
   endpoint_t *mode_select_endpoint = mode_select::create(node, &mode_select_config, ENDPOINT_FLAG_DESTROYABLE, NULL);
   mode_select_endpoint_id = endpoint::get_id(mode_select_endpoint);
 
-  // Add Actions cluster to this endpoint
-  cluster_t *actions_cluster = cluster::create(mode_select_endpoint, Actions::Id, CLUSTER_FLAG_SERVER);
-  app_matter_actions_cluster_create(actions_cluster);
-  ESP_LOGI(TAG, "Actions cluster added to Mode Select endpoint");
-
   // #2 Create a Closure Control endpoint
   closure::config_t closure_config = {};
   closure_config.closure_control.feature_flags = cluster::closure_control::feature::positioning::get_id() | cluster::closure_control::feature::calibration::get_id();
   endpoint_t *closure_endpoint = closure::create(node, &closure_config, ENDPOINT_FLAG_NONE, nullptr);
   closure_endpoint_id = endpoint::get_id(closure_endpoint);
-  ClosureControl::MatterClosureControlSetDelegate(closure_endpoint_id, closure_delegate);
+  closure_set_control_delegate(closure_endpoint_id);
   ESP_LOGI(TAG, "Closure created with endpoint_id %d", closure_endpoint_id);
 
   // #3 Create a Closure Dimension endpoint (child of Closure Control)
@@ -986,7 +678,7 @@ extern void matter_comms_init()
   esp_matter_attr_val_t step_value = esp_matter_uint16(2500);
   attribute::set_val(dimension_endpoint_id, ClosureDimension::Id, ClosureDimension::Attributes::Resolution::Id, &resolution);
   attribute::set_val(dimension_endpoint_id, ClosureDimension::Id, ClosureDimension::Attributes::StepValue::Id, &step_value);
-  ClosureDimension::MatterClosureDimensionSetDelegate(dimension_endpoint_id, closure_delegate);
+  closure_set_dimension_delegate(dimension_endpoint_id);
   ESP_LOGI(TAG, "Closure dimension created with endpoint_id %d", dimension_endpoint_id);
 
   // #4 Create a Light endpoint
@@ -1049,7 +741,7 @@ extern void matter_comms_init()
   control_cluster = ClosureControl::GetClusterInstance(closure_endpoint_id);
   // dimension_cluster = ClosureDimension::GetClusterInstance(dimension_endpoint_id);
   auto &registry = esp_matter::data_model::provider::get_instance().registry();
-  dimension_cluster = static_cast<ClosureDimensionCluster *>(registry.Get(ConcreteClusterPath(dimension_endpoint_id, ClosureDimension::Id)));
+  dimension_cluster = static_cast<ClosureDimension::ClosureDimensionCluster *>(registry.Get(ConcreteClusterPath(dimension_endpoint_id, ClosureDimension::Id)));
   occupancy_cluster = OccupancySensing::FindClusterOnEndpoint(occupancy_endpoint_id);
 
   {
@@ -1088,86 +780,6 @@ extern void matter_comms_shutdown()
 }
 
 /****************************************************************************
- * Helper functions used internally to update Matter attributes
- *
- */
-
-static void set_main_state(MainStateEnum context)
-{
-  CHIP_ERROR err = CHIP_NO_ERROR;
-  MainStateEnum state = control_cluster->GetMainState();
-  if (state != context)
-  {
-    ESP_LOGD(TAG, "Main state: %s, change to: %s", ENUM_NAME(state), ENUM_NAME(context));
-  }
-  err = control_cluster->SetMainState(context);
-  if (err != CHIP_NO_ERROR)
-  {
-    ESP_LOGE(TAG, "Failed to set MainState: %" CHIP_ERROR_FORMAT, err.Format());
-  }
-}
-
-static void set_current_state(CurrentPositionEnum context)
-{
-  CHIP_ERROR err = CHIP_NO_ERROR;
-  Nullable<GenericOverallCurrentState> state = control_cluster->GetOverallCurrentState();
-  CurrentPositionEnum position = (!state.IsNull()) ? state.Value().position.Value().Value() : CurrentPositionEnum::kUnknownEnumValue;
-  static uint32_t previous_door_position = UINT32_MAX;
-  if (position != context || previous_door_position != gdo_status.door_position)
-  {
-    ESP_LOGD(TAG, "Current position: %s, change to: %s (%u%%)", ENUM_NAME(position), ENUM_NAME(context), gdo_status.door_position / 100);
-    previous_door_position = gdo_status.door_position;
-  }
-
-  if (context == CurrentPositionEnum::kUnknownEnumValue)
-  {
-    if ((err = control_cluster->SetOverallCurrentState(Nullable<GenericOverallCurrentState>(chip::NullOptional))) == CHIP_NO_ERROR)
-      err = dimension_cluster->SetCurrentState(Nullable<GenericDimensionStateStruct>(chip::NullOptional));
-  }
-  else
-  {
-    chip::Percent100ths posValue = (context == CurrentPositionEnum::kPartiallyOpened) ? gdo_status.door_position : (context == CurrentPositionEnum::kFullyOpened) ? 0 : 10000;
-    GenericOverallCurrentState state(chip::Optional(MakeNullable(context)), chip::NullOptional, chip::NullOptional, chip::NullOptional);
-    GenericDimensionStateStruct dimension(chip::Optional(chip::app::DataModel::MakeNullable(posValue)), chip::NullOptional, chip::NullOptional);
-    if ((err = control_cluster->SetOverallCurrentState(Nullable<GenericOverallCurrentState>(state))) == CHIP_NO_ERROR)
-      err = dimension_cluster->SetCurrentState(Nullable<GenericDimensionStateStruct>(dimension));
-  }
-
-  if (err != CHIP_NO_ERROR)
-  {
-    ESP_LOGE(TAG, "Failed to set OverallCurrentState: %" CHIP_ERROR_FORMAT, err.Format());
-  }
-}
-
-static void set_overall_target_state(TargetPositionEnum context)
-{
-  CHIP_ERROR err = CHIP_NO_ERROR;
-  Nullable<GenericOverallTargetState> state = control_cluster->GetOverallTargetState();
-  TargetPositionEnum position = (!state.IsNull()) ? state.Value().position.Value().Value() : TargetPositionEnum::kUnknownEnumValue;
-  if (position != context)
-  {
-    ESP_LOGD(TAG, "Target position: %s, change to: %s", ENUM_NAME(position), ENUM_NAME(context));
-  }
-  if (context == TargetPositionEnum::kUnknownEnumValue)
-  {
-    if ((err = control_cluster->SetOverallTargetState(Nullable<GenericOverallTargetState>(chip::NullOptional))) == CHIP_NO_ERROR)
-      err = dimension_cluster->SetTargetState(Nullable<GenericDimensionStateStruct>(chip::NullOptional));
-  }
-  else
-  {
-    GenericOverallTargetState state(chip::Optional(MakeNullable(context)), chip::NullOptional, chip::NullOptional);
-    chip::Percent100ths posValue = (context == TargetPositionEnum::kMoveToFullyOpen) ? 0 : 10000;
-    GenericDimensionStateStruct dimension(chip::Optional(chip::app::DataModel::MakeNullable(posValue)), chip::NullOptional, chip::NullOptional);
-    if ((err = control_cluster->SetOverallTargetState(Nullable<GenericOverallTargetState>(state))) == CHIP_NO_ERROR)
-      err = dimension_cluster->SetTargetState(Nullable<GenericDimensionStateStruct>(dimension));
-  }
-  if (err != CHIP_NO_ERROR)
-  {
-    ESP_LOGE(TAG, "Failed to set OverallTargetState: %" CHIP_ERROR_FORMAT, err.Format());
-  }
-}
-
-/****************************************************************************
  * Helper functions called by our code to notify Matter of changes
  *
  */
@@ -1181,6 +793,7 @@ esp_err_t matter_set_mode(uint8_t mode)
   return attribute::set_val(mode_select_endpoint_id, ModeSelect::Id, ModeSelect::Attributes::CurrentMode::Id, &value);
 }
 
+
 esp_err_t matter_notify_product_label_change(const char *product_label)
 {
   strlcpy(gdo_mode, product_label, sizeof(gdo_mode));
@@ -1192,182 +805,4 @@ esp_err_t matter_notify_product_label_change(const char *product_label)
   ConcreteAttributePath path(0, BasicInformation::Id, BasicInformation::Attributes::ProductLabel::Id);
   MatterReportingAttributeChangeCallback(path);
   return ESP_OK;
-}
-
-esp_err_t matter_notify_light_state(bool light_on)
-{
-  if (!matter_comms_init_done)
-    return ESP_OK;
-
-  ChipLogIfFalse(CHIP_NO_ERROR == chip::DeviceLayer::PlatformMgr().ScheduleWork(
-                                      [](intptr_t arg)
-                                      {
-                                        esp_matter_attr_val_t val;
-                                        attribute::get_val(attribute::get(light_endpoint_id, OnOff::Id, OnOff::Attributes::OnOff::Id), &val);
-                                        ESP_LOGD(TAG, "Current light state: %s, set to %s", val.val.b ? "ON" : "OFF", arg ? "ON" : "OFF");
-                                        val.val.b = arg;
-                                        // report() will not call callbacks, but will inform clients of the change.
-                                        attribute::report(light_endpoint_id, OnOff::Id, OnOff::Attributes::OnOff::Id, &val);
-                                      },
-                                      light_on));
-  return ESP_OK;
-}
-
-esp_err_t matter_notify_lock_state(bool lock_on)
-{
-  if (!matter_comms_init_done)
-    return ESP_OK;
-
-  ChipLogIfFalse(CHIP_NO_ERROR == chip::DeviceLayer::PlatformMgr().ScheduleWork(
-                                      [](intptr_t arg)
-                                      {
-                                        esp_matter_attr_val_t val;
-                                        attribute::get_val(attribute::get(lock_endpoint_id, DoorLock::Id, DoorLock::Attributes::LockState::Id), &val);
-                                        ESP_LOGD(TAG, "Current Remotes lock state: %s, set to %s", val.val.b ? "ON" : "OFF", arg ? "ON" : "OFF");
-                                        val.val.b = arg;
-                                        // report() will not call callbacks, but will inform clients of the change.
-                                        attribute::report(lock_endpoint_id, DoorLock::Id, DoorLock::Attributes::LockState::Id, &val);
-                                      },
-                                      lock_on));
-  return ESP_OK;
-}
-
-esp_err_t matter_notify_occupancy_state(bool occupied)
-{
-  if (!matter_comms_init_done)
-    return ESP_OK;
-
-  ChipLogIfFalse(CHIP_NO_ERROR == chip::DeviceLayer::PlatformMgr().ScheduleWork(
-                                      [](intptr_t arg)
-                                      {
-                                        esp_matter_attr_val_t val = esp_matter_bitmap8(arg ? chip::to_underlying(OccupancySensing::OccupancyBitmap::kOccupied) : 0);
-                                        ESP_LOGD(TAG, "Set occupancy state to %s", arg ? "OCCUPIED" : "UNOCCUPIED");
-                                        // report() will not call callbacks, but will inform clients of the change.
-                                        attribute::report(occupancy_endpoint_id, OccupancySensing::Id, OccupancySensing::Attributes::Occupancy::Id, &val);
-                                      },
-                                      occupied));
-  return ESP_OK;
-}
-
-esp_err_t matter_notify_door_state(gdo_door_state_t door_state)
-{
-  if (!matter_comms_init_done)
-    return ESP_OK;
-
-  Nullable<GenericOverallCurrentState> state = control_cluster->GetOverallCurrentState();
-  CurrentPositionEnum current_position = (!state.IsNull()) ? state.Value().position.Value().Value() : CurrentPositionEnum::kUnknownEnumValue;
-
-  switch (door_state)
-  {
-  case GDO_DOOR_STATE_OPEN:
-    // Set MainState to stopped, OverallCurrentState to fully open, and
-    // OverallTargetState to NULL.
-    {
-      if (calibrating && current_position != CurrentPositionEnum::kFullyOpened)
-      {
-        // Sometimes we get a "duplicate" open event, so only notify if we're not already fully opened.
-        xTaskNotifyGive(matter_calibrate_task_handle);
-      }
-      ChipLogIfFalse(CHIP_NO_ERROR == chip::DeviceLayer::PlatformMgr().ScheduleWork(
-                                          [](intptr_t arg)
-                                          {
-                                            set_main_state(calibrating ? MainStateEnum::kCalibrating : MainStateEnum::kStopped);
-                                            set_current_state(CurrentPositionEnum::kFullyOpened);
-                                            set_overall_target_state(TargetPositionEnum::kUnknownEnumValue);
-                                          }));
-      break;
-    }
-  case GDO_DOOR_STATE_CLOSED:
-    // Set MainState to stopped, OverallCurrentState to fully closed, and
-    // OverallTargetState to NULL.
-    {
-      if (calibrating && current_position != CurrentPositionEnum::kFullyClosed)
-      {
-        // Sometimes we get a "duplicate" closed event, so only notify if we're not already fully closed.
-        xTaskNotifyGive(matter_calibrate_task_handle);
-      }
-      ChipLogIfFalse(CHIP_NO_ERROR == chip::DeviceLayer::PlatformMgr().ScheduleWork(
-                                          [](intptr_t arg)
-                                          {
-                                            set_main_state(calibrating ? MainStateEnum::kCalibrating : MainStateEnum::kStopped);
-                                            set_current_state(CurrentPositionEnum::kFullyClosed);
-                                            set_overall_target_state(TargetPositionEnum::kUnknownEnumValue);
-                                          }));
-      break;
-    }
-  case GDO_DOOR_STATE_STOPPED:
-    // Set MainState to stopped, OverallCurrentState to partially opened, and
-    // OverallTargetState to NULL.
-    {
-      if (calibrating)
-      {
-        xTaskNotifyGive(matter_calibrate_task_handle);
-      }
-      ChipLogIfFalse(CHIP_NO_ERROR == chip::DeviceLayer::PlatformMgr().ScheduleWork(
-                                          [](intptr_t arg)
-                                          {
-                                            set_main_state(calibrating ? MainStateEnum::kCalibrating : MainStateEnum::kStopped);
-                                            set_current_state(CurrentPositionEnum::kPartiallyOpened);
-                                            set_overall_target_state(TargetPositionEnum::kUnknownEnumValue);
-                                          }));
-      break;
-    }
-  case GDO_DOOR_STATE_OPENING:
-    // Set MainState to moving (unless calibrating), OverallCurrentState to
-    // partially opened, and OverallTargetState to move to fully open.
-    {
-      ChipLogIfFalse(CHIP_NO_ERROR == chip::DeviceLayer::PlatformMgr().ScheduleWork(
-                                          [](intptr_t arg)
-                                          {
-                                            set_main_state(calibrating ? MainStateEnum::kCalibrating : MainStateEnum::kMoving);
-                                            set_current_state(CurrentPositionEnum::kPartiallyOpened);
-                                            set_overall_target_state(TargetPositionEnum::kMoveToFullyOpen);
-                                          }));
-      break;
-    }
-  case GDO_DOOR_STATE_CLOSING:
-    // Set MainState to moving (unless calibrating), OverallCurrentState to
-    // partially opened, and OverallTargetState to move to fully closed.
-    {
-      ChipLogIfFalse(CHIP_NO_ERROR == chip::DeviceLayer::PlatformMgr().ScheduleWork(
-                                          [](intptr_t arg)
-                                          {
-                                            set_main_state(calibrating ? MainStateEnum::kCalibrating : MainStateEnum::kMoving);
-                                            set_current_state(CurrentPositionEnum::kPartiallyOpened);
-                                            set_overall_target_state(TargetPositionEnum::kMoveToFullyClosed);
-                                          }));
-      break;
-    }
-  default:
-    return ESP_ERR_INVALID_ARG;
-  }
-
-  return ESP_OK;
-}
-
-esp_err_t matter_notify_obstruction_state(bool obstructed)
-{
-  esp_err_t err = ESP_OK;
-  if (!matter_comms_init_done)
-    return err;
-
-  ChipLogIfFalse(CHIP_NO_ERROR == chip::DeviceLayer::PlatformMgr().ScheduleWork(
-                                      [](intptr_t arg)
-                                      {
-                                        // ClosureControlCluster *cluster = ClosureControl::GetClusterInstance(closure_endpoint_id);
-                                        if (arg)
-                                        {
-                                          //  Obstruction detected
-                                          ChipLogIfFalse(CHIP_NO_ERROR == control_cluster->AddErrorToCurrentErrorList(ClosureErrorEnum::kBlockedBySensor));
-                                          set_main_state(MainStateEnum::kError);
-                                        }
-                                        else
-                                        {
-                                          control_cluster->ClearCurrentErrorList();
-                                          set_main_state(MainStateEnum::kStopped);
-                                        }
-                                      },
-                                      obstructed));
-
-  return err;
 }

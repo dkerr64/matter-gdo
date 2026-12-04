@@ -20,6 +20,7 @@
 #include "app_config.h"
 #include "app_driver_gdo.h"
 #include "app_matter_comms.h"
+#include "app_matter_closure.h"
 #include "app_utils.h"
 
 using namespace chip::app::Clusters;
