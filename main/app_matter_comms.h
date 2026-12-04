@@ -13,7 +13,6 @@
 #include <gdo.h>
 
 extern uint16_t closure_endpoint_id;
-extern uint16_t dimension_endpoint_id;
 extern uint16_t light_endpoint_id;
 extern uint16_t lock_endpoint_id;
 extern uint16_t mode_select_endpoint_id;

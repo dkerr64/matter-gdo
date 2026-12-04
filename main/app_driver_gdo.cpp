@@ -315,11 +315,6 @@ esp_err_t app_driver_attribute_update(uint16_t endpoint_id, uint32_t cluster_id,
 
   if (endpoint_id == closure_endpoint_id)
   {
-    return err;
-  }
-
-  if (endpoint_id == dimension_endpoint_id)
-  {
     // val->type for this attribute is expected to be ESP_MATTER_VAL_TYPE_UINT16;
     if (cluster_id == ClosureDimension::Id)
     {

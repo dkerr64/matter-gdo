@@ -75,7 +75,6 @@ static constexpr const char *TAG = "app_matter_comms";
 bool matter_comms_init_done = false;
 
 uint16_t closure_endpoint_id = 0;
-uint16_t dimension_endpoint_id = 0;
 uint16_t light_endpoint_id = 0;
 uint16_t lock_endpoint_id = 0;
 uint16_t mode_select_endpoint_id = 0;
@@ -181,9 +180,7 @@ static const char *endpoint_name(uint16_t endpoint_id)
   if (endpoint_id == 0)
     return "root";
   if (endpoint_id == closure_endpoint_id)
-    return "closure";
-  if (endpoint_id == dimension_endpoint_id)
-    return "dimension";
+    return "closure/dimension";
   if (endpoint_id == light_endpoint_id)
     return "light";
   if (endpoint_id == lock_endpoint_id)
@@ -305,9 +302,9 @@ static esp_err_t app_attribute_update_cb(attribute::callback_type_t type, uint16
       return app_driver_attribute_update(endpoint_id, cluster_id, attribute_id, val);
     }
 
-    if (endpoint_id == dimension_endpoint_id)
+    if (endpoint_id == closure_endpoint_id)
     {
-      // Handle dimension endpoint specific attributes
+      // Handle closure and dimension endpoint specific attributes (now on same endpoint)
       return app_driver_attribute_update(endpoint_id, cluster_id, attribute_id, val);
     }
 
@@ -977,7 +974,7 @@ extern void matter_comms_init()
     ESP_LOGI(TAG, "Mode Select cluster created with endpoint_id %d", mode_select_endpoint_id);
   }
 
-  // #2 Create a Closure Control endpoint
+  // #2 Create a Closure Control and Closure Dimension endpoint
   {
     closure::config_t closure_config;
     closure_config.closure_control.feature_flags = cluster::closure_control::feature::positioning::get_id() | cluster::closure_control::feature::calibration::get_id();
@@ -985,26 +982,22 @@ extern void matter_comms_init()
     closure_endpoint_id = endpoint::get_id(closure_endpoint);
     ClosureControl::MatterClosureControlSetDelegate(closure_endpoint_id, closure_delegate);
     ESP_LOGI(TAG, "Closure created with endpoint_id %d", closure_endpoint_id);
-  }
 
-  // #3 Create a Closure Dimension endpoint
-  {
+    // Add Closure Dimension cluster to the same endpoint
     closure_panel::config_t closure_dimension;
     closure_dimension.closure_dimension.feature_flags = cluster::closure_dimension::feature::positioning::get_id() | cluster::closure_dimension::feature::translation::get_id();
-    endpoint_t *dimension_endpoint = closure_panel::create(node, &closure_dimension, ENDPOINT_FLAG_NONE, nullptr);
-    dimension_endpoint_id = endpoint::get_id(dimension_endpoint);
-    // 2500 represents 25%, this means we will set door to 1/4 steps between open
-    // and closed (after calibration)
+    closure_panel::add(closure_endpoint, &closure_dimension);
+    // 2500 represents 25%, this means we will set door to 1/4 steps between open and closed (after calibration)
     esp_matter_attr_val_t resolution = esp_matter_uint16(2500);
     // A request for a single step will move the door 25%
     esp_matter_attr_val_t step_value = esp_matter_uint16(2500);
-    attribute::set_val(dimension_endpoint_id, ClosureDimension::Id, ClosureDimension::Attributes::Resolution::Id, &resolution);
-    attribute::set_val(dimension_endpoint_id, ClosureDimension::Id, ClosureDimension::Attributes::StepValue::Id, &step_value);
-    ClosureDimension::MatterClosureDimensionSetDelegate(dimension_endpoint_id, closure_delegate);
-    ESP_LOGI(TAG, "Closure dimension created with endpoint_id %d", dimension_endpoint_id);
+    attribute::set_val(closure_endpoint_id, ClosureDimension::Id, ClosureDimension::Attributes::Resolution::Id, &resolution);
+    attribute::set_val(closure_endpoint_id, ClosureDimension::Id, ClosureDimension::Attributes::StepValue::Id, &step_value);
+    ClosureDimension::MatterClosureDimensionSetDelegate(closure_endpoint_id, closure_delegate);
+    ESP_LOGI(TAG, "Closure dimension created with endpoint_id %d", closure_endpoint_id);
   }
 
-  // #4 Create a Light endpoint
+  // #3 Create a Light endpoint
   {
     on_off_light::config_t light_config;
     light_config.on_off.on_off = false;
@@ -1013,7 +1006,7 @@ extern void matter_comms_init()
     ESP_LOGI(TAG, "Light created with endpoint_id %d", light_endpoint_id);
   }
 
-  // #5 Create a Door Lock endpoint, this actually enables/disables the GDO remote
+  // #4 Create a Door Lock endpoint, this actually enables/disables the GDO remote
   {
     door_lock::config_t lock_config;
     lock_config.door_lock.lock_state = chip::to_underlying(DoorLock::DlLockState::kUnlocked);
@@ -1025,7 +1018,7 @@ extern void matter_comms_init()
     ESP_LOGI(TAG, "Lock created with endpoint_id %d", lock_endpoint_id);
   }
 
-  // #6 Create an occupancy sensor endpoint (which covers motion)
+  // #5 Create an occupancy sensor endpoint (which covers motion)
   {
     occupancy_sensor::config_t occupancy_config;
     // Assuming passive infrared for now.  On Sec+1.0 doors we may not have that, it may be based on
@@ -1061,9 +1054,9 @@ extern void matter_comms_init()
 
   // Now find and save the clusters created for each endpoint
   control_cluster = ClosureControl::GetClusterInstance(closure_endpoint_id);
-  // dimension_cluster = ClosureDimension::GetClusterInstance(dimension_endpoint_id);
+  // dimension_cluster = ClosureDimension::GetClusterInstance(closure_endpoint_id); // TODO when SDK supports this, then remove following two lines.
   auto &registry = esp_matter::data_model::provider::get_instance().registry();
-  dimension_cluster = static_cast<ClosureDimensionCluster *>(registry.Get(ConcreteClusterPath(dimension_endpoint_id, ClosureDimension::Id)));
+  dimension_cluster = static_cast<ClosureDimensionCluster *>(registry.Get(ConcreteClusterPath(closure_endpoint_id, ClosureDimension::Id)));
   occupancy_cluster = OccupancySensing::FindClusterOnEndpoint(occupancy_endpoint_id);
 
   {
