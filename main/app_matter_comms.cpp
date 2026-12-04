@@ -32,6 +32,7 @@
 #include <esp_matter_providers.h>
 
 // Connected Home Alliance CHIP include files...
+#include <app/clusters/basic-information/BasicInformationCluster.h>
 #include <app/clusters/closure-control-server/ClosureControlCluster.h>
 #include <app/clusters/closure-dimension-server/ClosureDimensionCluster.h>
 #include <app/clusters/mode-select-server/supported-modes-manager.h>
@@ -45,8 +46,8 @@
 #include "app_config.h"
 #include "app_driver_gdo.h"
 #include "app_log.h"
-#include "app_matter_comms.h"
 #include "app_matter_actions_cluster.h"
+#include "app_matter_comms.h"
 #include "app_utils.h"
 #include <gdo.h>
 
@@ -909,8 +910,6 @@ extern void matter_comms_init()
   if (matter_comms_init_done)
     return;
 
-  esp_err_t err = ESP_OK;
-
   ESP_LOGI(TAG, "Initializing Matter communications");
 
   /* Create a Matter node and add the mandatory Root Node device type on
@@ -957,98 +956,85 @@ extern void matter_comms_init()
   //
 
   // #1 Start with mode select endpoint
-  {
-    mode_select::config_t mode_select_config = {};
-    mode_select_config.mode_select.delegate = &mode_select_manager;
-    endpoint_t *mode_select_endpoint = mode_select::create(node, &mode_select_config, ENDPOINT_FLAG_DESTROYABLE, NULL);
-    mode_select_endpoint_id = endpoint::get_id(mode_select_endpoint);
-    // Add Actions cluster to this endpoint
-    // The SDK's Actions delegate callback uses the codegen provider, not ESP-Matter's provider.
-    cluster_t *actions_cluster = cluster::create(mode_select_endpoint, Actions::Id, CLUSTER_FLAG_SERVER);
-    if (actions_cluster)
-    {
-      app_matter_actions_cluster_create(actions_cluster);
-      ESP_LOGI(TAG, "Actions cluster added to Mode Select endpoint");
-    }
-    else
-    {
-      ESP_LOGE(TAG, "Failed to create Actions cluster");
-    }
-    ESP_LOGI(TAG, "Mode Select cluster created with endpoint_id %d", mode_select_endpoint_id);
-  }
+  mode_select::config_t mode_select_config = {};
+  mode_select_config.mode_select.delegate = &mode_select_manager;
+  endpoint_t *mode_select_endpoint = mode_select::create(node, &mode_select_config, ENDPOINT_FLAG_DESTROYABLE, NULL);
+  mode_select_endpoint_id = endpoint::get_id(mode_select_endpoint);
+
+  // Add Actions cluster to this endpoint
+  cluster_t *actions_cluster = cluster::create(mode_select_endpoint, Actions::Id, CLUSTER_FLAG_SERVER);
+  app_matter_actions_cluster_create(actions_cluster);
+  ESP_LOGI(TAG, "Actions cluster added to Mode Select endpoint");
 
   // #2 Create a Closure Control endpoint
-  {
-    closure::config_t closure_config;
-    closure_config.closure_control.feature_flags = cluster::closure_control::feature::positioning::get_id() | cluster::closure_control::feature::calibration::get_id();
-    endpoint_t *closure_endpoint = closure::create(node, &closure_config, ENDPOINT_FLAG_NONE, nullptr);
-    closure_endpoint_id = endpoint::get_id(closure_endpoint);
-    ClosureControl::MatterClosureControlSetDelegate(closure_endpoint_id, closure_delegate);
-    ESP_LOGI(TAG, "Closure created with endpoint_id %d", closure_endpoint_id);
-  }
+  closure::config_t closure_config = {};
+  closure_config.closure_control.feature_flags = cluster::closure_control::feature::positioning::get_id() | cluster::closure_control::feature::calibration::get_id();
+  endpoint_t *closure_endpoint = closure::create(node, &closure_config, ENDPOINT_FLAG_NONE, nullptr);
+  closure_endpoint_id = endpoint::get_id(closure_endpoint);
+  ClosureControl::MatterClosureControlSetDelegate(closure_endpoint_id, closure_delegate);
+  ESP_LOGI(TAG, "Closure created with endpoint_id %d", closure_endpoint_id);
 
-  // #3 Create a Closure Dimension endpoint
-  {
-    closure_panel::config_t closure_dimension;
-    closure_dimension.closure_dimension.feature_flags = cluster::closure_dimension::feature::positioning::get_id() | cluster::closure_dimension::feature::translation::get_id();
-    endpoint_t *dimension_endpoint = closure_panel::create(node, &closure_dimension, ENDPOINT_FLAG_NONE, nullptr);
-    dimension_endpoint_id = endpoint::get_id(dimension_endpoint);
-    // 2500 represents 25%, this means we will set door to 1/4 steps between open
-    // and closed (after calibration)
-    esp_matter_attr_val_t resolution = esp_matter_uint16(2500);
-    // A request for a single step will move the door 25%
-    esp_matter_attr_val_t step_value = esp_matter_uint16(2500);
-    attribute::set_val(dimension_endpoint_id, ClosureDimension::Id, ClosureDimension::Attributes::Resolution::Id, &resolution);
-    attribute::set_val(dimension_endpoint_id, ClosureDimension::Id, ClosureDimension::Attributes::StepValue::Id, &step_value);
-    ClosureDimension::MatterClosureDimensionSetDelegate(dimension_endpoint_id, closure_delegate);
-    ESP_LOGI(TAG, "Closure dimension created with endpoint_id %d", dimension_endpoint_id);
-  }
+  // #3 Create a Closure Dimension endpoint (child of Closure Control)
+  closure_panel::config_t closure_dimension = {};
+  closure_dimension.closure_dimension.feature_flags = cluster::closure_dimension::feature::positioning::get_id() | cluster::closure_dimension::feature::translation::get_id();
+  endpoint_t *dimension_endpoint = closure_panel::create(node, &closure_dimension, ENDPOINT_FLAG_NONE, nullptr);
+  dimension_endpoint_id = endpoint::get_id(dimension_endpoint);
+  // 2500 represents 25%, this means we will set door to 1/4 steps between open
+  // and closed (after calibration)
+  esp_matter_attr_val_t resolution = esp_matter_uint16(2500);
+  // A request for a single step will move the door 25%
+  esp_matter_attr_val_t step_value = esp_matter_uint16(2500);
+  attribute::set_val(dimension_endpoint_id, ClosureDimension::Id, ClosureDimension::Attributes::Resolution::Id, &resolution);
+  attribute::set_val(dimension_endpoint_id, ClosureDimension::Id, ClosureDimension::Attributes::StepValue::Id, &step_value);
+  ClosureDimension::MatterClosureDimensionSetDelegate(dimension_endpoint_id, closure_delegate);
+  ESP_LOGI(TAG, "Closure dimension created with endpoint_id %d", dimension_endpoint_id);
 
   // #4 Create a Light endpoint
-  {
-    on_off_light::config_t light_config;
-    light_config.on_off.on_off = false;
-    endpoint_t *light_endpoint = on_off_light::create(node, &light_config, ENDPOINT_FLAG_NONE, nullptr);
-    light_endpoint_id = endpoint::get_id(light_endpoint);
-    ESP_LOGI(TAG, "Light created with endpoint_id %d", light_endpoint_id);
-  }
+  on_off_light::config_t light_config = {};
+  light_config.on_off.on_off = false;
+  endpoint_t *light_endpoint = on_off_light::create(node, &light_config, ENDPOINT_FLAG_NONE, nullptr);
+  light_endpoint_id = endpoint::get_id(light_endpoint);
+  ESP_LOGI(TAG, "Light created with endpoint_id %d", light_endpoint_id);
 
   // #5 Create a Door Lock endpoint, this actually enables/disables the GDO remote
-  {
-    door_lock::config_t lock_config;
-    lock_config.door_lock.lock_state = chip::to_underlying(DoorLock::DlLockState::kUnlocked);
-    lock_config.door_lock.lock_type = chip::to_underlying(DoorLock::DlLockType::kOther);
-    // lock_config.door_lock.delegate = &chip::app::Clusters::lock_delegate;
-    endpoint_t *lock_endpoint = door_lock::create(node, &lock_config, ENDPOINT_FLAG_NONE, nullptr);
-    cluster::door_lock::attribute::create_auto_relock_time(cluster::get(lock_endpoint, DoorLock::Id), 0);
-    lock_endpoint_id = endpoint::get_id(lock_endpoint);
-    ESP_LOGI(TAG, "Lock created with endpoint_id %d", lock_endpoint_id);
-  }
+  door_lock::config_t lock_config = {};
+  lock_config.door_lock.lock_state = chip::to_underlying(DoorLock::DlLockState::kUnlocked);
+  lock_config.door_lock.lock_type = chip::to_underlying(DoorLock::DlLockType::kOther);
+  // lock_config.door_lock.delegate = &chip::app::Clusters::lock_delegate;
+  endpoint_t *lock_endpoint = door_lock::create(node, &lock_config, ENDPOINT_FLAG_NONE, nullptr);
+  cluster::door_lock::attribute::create_auto_relock_time(cluster::get(lock_endpoint, DoorLock::Id), 0);
+  lock_endpoint_id = endpoint::get_id(lock_endpoint);
+  ESP_LOGI(TAG, "Lock created with endpoint_id %d", lock_endpoint_id);
 
   // #6 Create an occupancy sensor endpoint (which covers motion)
-  {
-    occupancy_sensor::config_t occupancy_config;
-    // Assuming passive infrared for now.  On Sec+1.0 doors we may not have that, it may be based on
-    // an object crossing the obstruction sensor (either kOccupancyEvent or kOther?)
-    occupancy_config.occupancy_sensing.feature_flags = chip::to_underlying(OccupancySensing::Feature::kPassiveInfrared);
-    // Keep deprecated sensor type bitmap set too, for clients that don't yet read the Feature flags.
-    occupancy_config.occupancy_sensing.occupancy_sensor_type = chip::to_underlying(OccupancySensing::OccupancySensorTypeEnum::kPir);
-    occupancy_config.occupancy_sensing.occupancy_sensor_type_bitmap = chip::to_underlying(OccupancySensing::OccupancySensorTypeBitmap::kPir);
-    endpoint_t *occupancy_endpoint = occupancy_sensor::create(node, &occupancy_config, ENDPOINT_FLAG_NONE, nullptr);
-    occupancy_endpoint_id = endpoint::get_id(occupancy_endpoint);
-    cluster_t *cluster = cluster::get(occupancy_endpoint, OccupancySensing::Id);
+  occupancy_sensor::config_t occupancy_config = {};
+  // Assuming passive infrared for now.  On Sec+1.0 doors we may not have that, it may be based on
+  // an object crossing the obstruction sensor (either kOccupancyEvent or kOther?)
+  occupancy_config.occupancy_sensing.feature_flags = chip::to_underlying(OccupancySensing::Feature::kPassiveInfrared);
+  // Keep deprecated sensor type bitmap set too, for clients that don't yet read the Feature flags.
+  occupancy_config.occupancy_sensing.occupancy_sensor_type = chip::to_underlying(OccupancySensing::OccupancySensorTypeEnum::kPir);
+  occupancy_config.occupancy_sensing.occupancy_sensor_type_bitmap = chip::to_underlying(OccupancySensing::OccupancySensorTypeBitmap::kPir);
+  endpoint_t *occupancy_endpoint = occupancy_sensor::create(node, &occupancy_config, ENDPOINT_FLAG_NONE, nullptr);
+  occupancy_endpoint_id = endpoint::get_id(occupancy_endpoint);
+  cluster_t *cluster = cluster::get(occupancy_endpoint, OccupancySensing::Id);
 
-    LOG_ON_FALSE(cluster::occupancy_sensing::attribute::create_hold_time(cluster, 3), "Failed to create hold time attribute");
-    // We should pass in a TLV-encoded structure for the hold time limits instead of nullptr, 0, 0. But under the covers that is
-    // not supported yet, so we pass nullptr, 0, 0 for now.  The ESP-Matter SDK sets Min/Max/Defaults to 1, 300 and 30 seconds respectively.
-    // We can change these after the matter server has started and the cluster instance is available (see below)
-    LOG_ON_FALSE(cluster::occupancy_sensing::attribute::create_hold_time_limits(cluster, nullptr, 0, 0), "Failed to create hold time limits attribute");
-    ESP_LOGI(TAG, "Occupancy sensor created with endpoint_id %d", occupancy_endpoint_id);
-  }
+  cluster::occupancy_sensing::attribute::create_hold_time(cluster, 3);
+  // We should pass in a TLV-encoded structure for the hold time limits instead of nullptr, 0, 0. But under the covers that is
+  // not supported yet, so we pass nullptr, 0, 0 for now.  The ESP-Matter SDK sets Min/Max/Defaults to 1, 300 and 30 seconds respectively.
+  // We can change these after the matter server has started and the cluster instance is available (see below)
+  cluster::occupancy_sensing::attribute::create_hold_time_limits(cluster, nullptr, 0, 0);
+  ESP_LOGI(TAG, "Occupancy sensor created with endpoint_id %d", occupancy_endpoint_id);
+
+  // Set the parent/child relationship for all the endpoints
+  endpoint::set_parent_endpoint(dimension_endpoint, closure_endpoint);
+  endpoint::set_parent_endpoint(mode_select_endpoint, closure_endpoint);
+  endpoint::set_parent_endpoint(light_endpoint, closure_endpoint);
+  endpoint::set_parent_endpoint(lock_endpoint, closure_endpoint);
+  endpoint::set_parent_endpoint(occupancy_endpoint, closure_endpoint);
+  ESP_LOGI(TAG, "Endpoint parent/child relationships set");
 
   /* Matter start */
-  err = esp_matter::start(matter_event_cb);
-  ABORT_APP_ON_FAILURE(err == ESP_OK, ESP_LOGE(TAG, "Failed to start Matter, err:%d", err));
+  esp_matter::start(matter_event_cb);
 
 #ifdef CONFIG_ENABLE_BG_EVENT_PROCESSING
   chip::DeviceLayer::PlatformMgr().StartBackgroundEventLoopTask();

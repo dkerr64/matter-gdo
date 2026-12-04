@@ -24,8 +24,8 @@
 // Our project include files...
 #include "app_config.h"
 #include "app_log.h"
-#include "app_utils.h"
 #include "app_matter_actions_cluster.h"
+#include "app_utils.h"
 
 static constexpr const char *TAG = "app_matter_actions";
 
@@ -33,6 +33,8 @@ using namespace chip::app;
 using namespace chip::app::Clusters;
 using namespace chip::app::Clusters::Actions;
 using namespace chip::Protocols::InteractionModel;
+
+using namespace esp_matter::cluster;
 
 /****************************************************************************
  * Actions Cluster implementation
@@ -291,16 +293,15 @@ void app_matter_actions_cluster_create(esp_matter::cluster_t *actions_cluster)
   if (!actions_cluster)
     return;
 
-  ABORT_APP_ON_FAILURE(esp_matter::cluster::set_init_and_shutdown_callbacks(actions_cluster, actions_server_init, actions_server_shutdown) == ESP_OK, ESP_LOGE(TAG, "Failed to set Actions cluster callbacks"));
-  ABORT_APP_ON_FAILURE(esp_matter::cluster::global::attribute::create_feature_map(actions_cluster, 0), ESP_LOGE(TAG, "Failed to create Actions feature map"));
-  ABORT_APP_ON_FAILURE(esp_matter::cluster::global::attribute::create_cluster_revision(actions_cluster, Actions::kRevision), ESP_LOGE(TAG, "Failed to create Actions cluster revision"));
-  ABORT_APP_ON_FAILURE(esp_matter::cluster::actions::attribute::create_action_list(actions_cluster, nullptr, 0, 0), ESP_LOGE(TAG, "Failed to create action list"));
-  ABORT_APP_ON_FAILURE(esp_matter::cluster::actions::attribute::create_endpoint_lists(actions_cluster, nullptr, 0, 0), ESP_LOGE(TAG, "Failed to create endpoint lists"));
-  ABORT_APP_ON_FAILURE(esp_matter::cluster::actions::event::create_action_failed(actions_cluster), ESP_LOGE(TAG, "Failed to create action failed event"));
-  ABORT_APP_ON_FAILURE(esp_matter::cluster::actions::event::create_state_changed(actions_cluster), ESP_LOGE(TAG, "Failed to create action state changed event"));
-
-  LOG_ON_FALSE(esp_matter::cluster::actions::command::create_instant_action(actions_cluster), "Failed to create instant action command");
-  LOG_ON_FALSE(esp_matter::cluster::actions::command::create_instant_action_with_transition(actions_cluster), "Failed to create instant action with transition command");
+  set_init_and_shutdown_callbacks(actions_cluster, actions_server_init, actions_server_shutdown);
+  global::attribute::create_feature_map(actions_cluster, 0);
+  global::attribute::create_cluster_revision(actions_cluster, Actions::kRevision);
+  actions::attribute::create_action_list(actions_cluster, nullptr, 0, 0);
+  actions::attribute::create_endpoint_lists(actions_cluster, nullptr, 0, 0);
+  actions::event::create_action_failed(actions_cluster);
+  actions::event::create_state_changed(actions_cluster);
+  actions::command::create_instant_action(actions_cluster);
+  actions::command::create_instant_action_with_transition(actions_cluster);
 
   ESP_LOGI(TAG, "Actions cluster created on endpoint");
 }
