@@ -210,5 +210,6 @@ void reset_door()
 {
   ESP_LOGI(TAG, "Door reset requested at %s", localTimeString());
   app_driver_gdo_comms_shutdown();
+  // TODO add reseting the door rolling codes, etc.
   esp_restart();
 }

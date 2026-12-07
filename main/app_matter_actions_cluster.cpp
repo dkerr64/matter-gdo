@@ -97,6 +97,25 @@ static ActionState action_list[] = {
     },
     {
         .actionID = 2,
+        .name = "Reset Door",
+        .type = ActionTypeEnum::kOther,
+        .supportedCommands = chip::BitMask<CommandBits>(CommandBits::kInstantAction),
+        .state = []() -> ActionStateEnum
+        {
+          return ActionStateEnum::kInactive;
+        },
+        .setState = [](ActionStateEnum state) -> bool
+        {
+          if (state == ActionStateEnum::kActive)
+          {
+            reset_door();
+            return true;
+          }
+          return false;
+        },
+    },
+    {
+        .actionID = 3,
         .name = "Factory Reset",
         .type = ActionTypeEnum::kOther,
         .supportedCommands = chip::BitMask<CommandBits>(CommandBits::kInstantAction),
@@ -116,7 +135,7 @@ static ActionState action_list[] = {
     },
 #ifdef CONFIG_GDO_ENABLE_SYSLOG
     {
-        .actionID = 3,
+        .actionID = 4,
         .name = "Syslog",
         .type = ActionTypeEnum::kOther,
         .supportedCommands = chip::BitMask<CommandBits>(CommandBits::kEnableAction, CommandBits::kDisableAction),
@@ -135,7 +154,7 @@ static ActionState action_list[] = {
     },
 #endif // CONFIG_GDO_ENABLE_SYSLOG
     {
-        .actionID = 4,
+        .actionID = 5,
         .name = "NTP Server",
         .type = ActionTypeEnum::kOther,
         .supportedCommands = chip::BitMask<CommandBits>(CommandBits::kEnableAction, CommandBits::kDisableAction),
