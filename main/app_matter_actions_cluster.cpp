@@ -41,25 +41,130 @@ using namespace esp_matter::cluster;
  *
  */
 
-// Test action IDs
-constexpr uint16_t kTestActionId = 1;
-#ifdef CONFIG_GDO_ENABLE_SYSLOG
-constexpr uint16_t kSyslogActionId = 2;
-#endif // CONFIG_GDO_ENABLE_SYSLOG
-
 // Test action state tracking
-enum class TestActionState : uint8_t {
-  Stopped = 0,
-  Running = 1,
-  Paused = 2,
-};
-
-static TestActionState test_action_state = TestActionState::Stopped;
+static ActionStateEnum test_action_state = ActionStateEnum::kInactive;
 
 #ifdef CONFIG_GDO_ENABLE_SYSLOG
 // Syslog state tracking (not used for action state, just for internal tracking)
 static bool syslog_enabled = false;
 #endif // CONFIG_GDO_ENABLE_SYSLOG
+static bool ntp_server_enabled = false;
+
+struct ActionState {
+  uint16_t actionID;
+  const char *name; // Human readable string value, max 128 char (assume including null terminator)
+  ActionTypeEnum type;
+  chip::BitMask<CommandBits> supportedCommands;
+  ActionStateEnum (*state)(); // must never be nullptr
+  bool (*setState)(ActionStateEnum state);
+};
+
+static ActionState action_list[] = {
+    {
+        .actionID = 0,
+        .name = "Test",
+        .type = ActionTypeEnum::kOther,
+        .supportedCommands = chip::BitMask<CommandBits>(CommandBits::kStartAction, CommandBits::kStopAction, CommandBits::kPauseAction),
+        .state = []() -> ActionStateEnum
+        {
+          return test_action_state;
+        },
+        .setState = [](ActionStateEnum state) -> bool
+        {
+          test_action_state = state;
+          ESP_LOGI(TAG, "Test action state changed to %s", ENUM_NAME(state));
+          return true;
+        },
+    },
+    {
+        .actionID = 1,
+        .name = "Reboot",
+        .type = ActionTypeEnum::kOther,
+        .supportedCommands = chip::BitMask<CommandBits>(CommandBits::kInstantAction),
+        .state = []() -> ActionStateEnum
+        {
+          return ActionStateEnum::kInactive;
+        },
+        .setState = [](ActionStateEnum state) -> bool
+        {
+          if (state == ActionStateEnum::kActive)
+          {
+            schedule_reboot();
+            return true;
+          }
+          return false;
+        },
+    },
+    {
+        .actionID = 2,
+        .name = "Factory Reset",
+        .type = ActionTypeEnum::kOther,
+        .supportedCommands = chip::BitMask<CommandBits>(CommandBits::kInstantAction),
+        .state = []() -> ActionStateEnum
+        {
+          return ActionStateEnum::kInactive;
+        },
+        .setState = [](ActionStateEnum state) -> bool
+        {
+          if (state == ActionStateEnum::kActive)
+          {
+            schedule_factory_reset();
+            return true;
+          }
+          return false;
+        },
+    },
+#ifdef CONFIG_GDO_ENABLE_SYSLOG
+    {
+        .actionID = 3,
+        .name = "Syslog",
+        .type = ActionTypeEnum::kOther,
+        .supportedCommands = chip::BitMask<CommandBits>(CommandBits::kEnableAction, CommandBits::kDisableAction),
+        .state = []() -> ActionStateEnum
+        {
+          return syslog_enabled ? ActionStateEnum::kActive : ActionStateEnum::kInactive;
+        },
+        .setState = [](ActionStateEnum state) -> bool
+        {
+          syslog_enabled = state == ActionStateEnum::kActive;
+          app_log_set_syslog_enabled(syslog_enabled);
+          write_nvs_int(cfg_syslogEnabled, syslog_enabled ? 1 : 0);
+          ESP_LOGI(TAG, "Logging to Syslog server %s at %s", syslog_enabled ? "enabled" : "disabled", localTimeString());
+          return true;
+        },
+    },
+#endif // CONFIG_GDO_ENABLE_SYSLOG
+    {
+        .actionID = 4,
+        .name = "NTP Server",
+        .type = ActionTypeEnum::kOther,
+        .supportedCommands = chip::BitMask<CommandBits>(CommandBits::kEnableAction, CommandBits::kDisableAction),
+        .state = []() -> ActionStateEnum
+        {
+          return ntp_server_enabled ? ActionStateEnum::kActive : ActionStateEnum::kInactive;
+        },
+        .setState = [](ActionStateEnum state) -> bool
+        {
+          ntp_server_enabled = state == ActionStateEnum::kActive;
+          write_nvs_int(cfg_ntpServerEnabled, ntp_server_enabled ? 1 : 0);
+          ESP_LOGI(TAG, "NTP server %s at %s", ntp_server_enabled ? "enabled" : "disabled", localTimeString());
+          return true;
+        },
+    },
+};
+constexpr size_t kActionCount = sizeof(action_list) / sizeof(action_list[0]);
+
+static ActionState *FindActionById(uint16_t action_id)
+{
+  for (size_t i = 0; i < kActionCount; ++i)
+  {
+    if (action_list[i].actionID == action_id)
+    {
+      return &action_list[i];
+    }
+  }
+  return nullptr;
+}
 
 namespace chip {
 namespace app {
@@ -72,76 +177,39 @@ public:
   {
     ESP_LOGI(TAG, "Actions %s called: index %u", __func__, index);
 
-    if (index == 0)
+    if (index < kActionCount)
     {
-      // Map internal TestActionState to Matter ActionStateEnum
-      ActionStateEnum matterState;
-      switch (test_action_state)
-      {
-      case TestActionState::Running:
-        matterState = ActionStateEnum::kActive;
-        break;
-      case TestActionState::Paused:
-        matterState = ActionStateEnum::kPaused;
-        break;
-      case TestActionState::Stopped:
-      default:
-        matterState = ActionStateEnum::kInactive;
-        break;
-      }
-
-      // Populate the action metadata
-      action.Set(kTestActionId,                    // actionID = 1
-                 CharSpan::fromCharString("Test"), // action name
-                 ActionTypeEnum::kOther,           // action type
-                 0,                                // endpointListID (0 = whole device)
-                 BitMask<CommandBits>(CommandBits::kStartAction, CommandBits::kStopAction, CommandBits::kPauseAction),
-                 matterState // current state (synced with test_action_state)
-      );
-
-      ESP_LOGI(TAG, "Returning Test action (ID:%u, Name:Test, State:%u)", kTestActionId, static_cast<uint8_t>(matterState));
-
+      const ActionState &my_action = action_list[index];
+      action.Set(my_action.actionID, CharSpan::fromCharString(my_action.name), my_action.type, 0, my_action.supportedCommands, my_action.state());
       return CHIP_NO_ERROR;
     }
-#ifdef CONFIG_GDO_ENABLE_SYSLOG
-    if (index == 1)
+    else
     {
-      // Syslog action - use Inactive/Active to represent disabled/enabled
-      ActionStateEnum matterState = syslog_enabled ? ActionStateEnum::kActive : ActionStateEnum::kInactive;
-
-      action.Set(kSyslogActionId,                    // actionID = 2
-                 CharSpan::fromCharString("Syslog"), // action name
-                 ActionTypeEnum::kOther,             // action type
-                 0,                                  // endpointListID (0 = whole device)
-                 BitMask<CommandBits>(CommandBits::kEnableAction, CommandBits::kDisableAction),
-                 matterState // Inactive = disabled, Active = enabled
-      );
-
-      ESP_LOGI(TAG, "Returning Syslog action (ID:%u, Name:Syslog, State:%u)", kSyslogActionId, static_cast<uint8_t>(matterState));
-
-      return CHIP_NO_ERROR;
+      return CHIP_ERROR_PROVIDER_LIST_EXHAUSTED;
     }
-#endif // CONFIG_GDO_ENABLE_SYSLOG
-    return CHIP_ERROR_PROVIDER_LIST_EXHAUSTED;
   }
+
   CHIP_ERROR ReadEndpointListAtIndex(uint16_t index, Actions::EndpointListStorage &) override
   {
     ESP_LOGI(TAG, "Actions %s called: index %u", __func__, index);
     return CHIP_ERROR_PROVIDER_LIST_EXHAUSTED;
   }
+
   bool HaveActionWithId(uint16_t action_id, uint16_t &) override
   {
     ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
-#ifdef CONFIG_GDO_ENABLE_SYSLOG
-    return action_id == kTestActionId || action_id == kSyslogActionId;
-#else
-    return action_id == kTestActionId;
-#endif // CONFIG_GDO_ENABLE_SYSLOG
+    return FindActionById(action_id) != nullptr;
   }
 
   Status HandleInstantAction(uint16_t action_id, Optional<uint32_t>) override
   {
     ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
+    ActionState *action = FindActionById(action_id);
+    if (action != nullptr && action->supportedCommands.Has(CommandBits::kInstantAction))
+    {
+      action->setState(ActionStateEnum::kActive);
+      return Status::Success;
+    }
     return Status::UnsupportedCommand;
   }
 
@@ -154,10 +222,10 @@ public:
   Status HandleStartAction(uint16_t action_id, Optional<uint32_t>) override
   {
     ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
-    if (action_id == kTestActionId)
+    ActionState *action = FindActionById(action_id);
+    if (action != nullptr && action->supportedCommands.Has(CommandBits::kStartAction))
     {
-      test_action_state = TestActionState::Running;
-      ESP_LOGI(TAG, "Test action started - state is now RUNNING");
+      action->setState(ActionStateEnum::kActive);
       return Status::Success;
     }
     return Status::UnsupportedCommand;
@@ -172,10 +240,10 @@ public:
   Status HandleStopAction(uint16_t action_id, Optional<uint32_t>) override
   {
     ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
-    if (action_id == kTestActionId)
+    ActionState *action = FindActionById(action_id);
+    if (action != nullptr && action->supportedCommands.Has(CommandBits::kStopAction))
     {
-      test_action_state = TestActionState::Stopped;
-      ESP_LOGI(TAG, "Test action stopped - state is now STOPPED");
+      action->setState(ActionStateEnum::kInactive);
       return Status::Success;
     }
     return Status::UnsupportedCommand;
@@ -184,10 +252,10 @@ public:
   Status HandlePauseAction(uint16_t action_id, Optional<uint32_t>) override
   {
     ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
-    if (action_id == kTestActionId)
+    ActionState *action = FindActionById(action_id);
+    if (action != nullptr && action->supportedCommands.Has(CommandBits::kPauseAction))
     {
-      test_action_state = TestActionState::Paused;
-      ESP_LOGI(TAG, "Test action paused - state is now PAUSED");
+      action->setState(ActionStateEnum::kPaused);
       return Status::Success;
     }
     return Status::UnsupportedCommand;
@@ -208,16 +276,12 @@ public:
   Status HandleEnableAction(uint16_t action_id, Optional<uint32_t>) override
   {
     ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
-#ifdef CONFIG_GDO_ENABLE_SYSLOG
-    if (action_id == kSyslogActionId)
+    ActionState *action = FindActionById(action_id);
+    if (action != nullptr && action->supportedCommands.Has(CommandBits::kEnableAction))
     {
-      syslog_enabled = true;
-      app_log_set_syslog_enabled(true);
-      write_nvs_int(cfg_syslogEnabled, 1);
-      ESP_LOGI(TAG, "Logging to Syslog server enabled at %s", localTimeString());
+      action->setState(ActionStateEnum::kActive);
       return Status::Success;
     }
-#endif // CONFIG_GDO_ENABLE_SYSLOG
     return Status::UnsupportedCommand;
   }
 
@@ -230,16 +294,12 @@ public:
   Status HandleDisableAction(uint16_t action_id, Optional<uint32_t>) override
   {
     ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
-#ifdef CONFIG_GDO_ENABLE_SYSLOG
-    if (action_id == kSyslogActionId)
+    ActionState *action = FindActionById(action_id);
+    if (action != nullptr && action->supportedCommands.Has(CommandBits::kDisableAction))
     {
-      ESP_LOGI(TAG, "Logging to Syslog server disabled at %s", localTimeString());
-      syslog_enabled = false;
-      app_log_set_syslog_enabled(false);
-      write_nvs_int(cfg_syslogEnabled, static_cast<int32_t>(0));
+      action->setState(ActionStateEnum::kInactive);
       return Status::Success;
     }
-#endif // CONFIG_GDO_ENABLE_SYSLOG
     return Status::UnsupportedCommand;
   }
 

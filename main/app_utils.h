@@ -46,4 +46,6 @@ extern void printTaskInfo(const char *buf = nullptr);
 #endif
 
 extern void initialize_sntp();
+extern void reset_door();
 extern void schedule_reboot();
+extern void schedule_factory_reset();

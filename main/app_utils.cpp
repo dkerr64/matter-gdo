@@ -168,10 +168,47 @@ static void reboot_task(void *arg)
   vTaskDelay(pdMS_TO_TICKS(1000));
 
   app_driver_gdo_comms_shutdown();
+  ESP_LOGI(TAG, "Rebooting");
   esp_restart();
 
   // Should never get here
   vTaskDelete(NULL);
 }
 
-void schedule_reboot() { xTaskCreate(reboot_task, "reboot_task", 2048, NULL, 5, NULL); }
+static void factory_reset_task(void *arg)
+{
+  vTaskDelay(pdMS_TO_TICKS(1000));
+
+  app_driver_gdo_comms_shutdown();
+  CHIP_ERROR err = chip::DeviceLayer::PlatformMgr().ScheduleWork(
+      [](intptr_t arg)
+      {
+        ESP_LOGI(TAG, "Factory reset");
+        esp_matter::factory_reset();
+      },
+      0);
+  if (err != CHIP_NO_ERROR)
+  {
+    ESP_LOGE(TAG, "Failed to schedule factory reset: %s", chip::ErrorStr(err));
+  }
+  vTaskDelete(NULL);
+}
+
+void schedule_reboot()
+{
+  ESP_LOGI(TAG, "Reboot requested at %s (delay 1000 ms)", localTimeString());
+  xTaskCreate(reboot_task, "reboot_task", 2048, NULL, 5, NULL);
+}
+
+void schedule_factory_reset()
+{
+  ESP_LOGI(TAG, "Factory reset requested at %s (delay 1000 ms)", localTimeString());
+  xTaskCreate(factory_reset_task, "factory_reset_task", 2048, NULL, 5, NULL);
+}
+
+void reset_door()
+{
+  ESP_LOGI(TAG, "Door reset requested at %s", localTimeString());
+  app_driver_gdo_comms_shutdown();
+  esp_restart();
+}
