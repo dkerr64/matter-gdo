@@ -19,10 +19,10 @@
 // Our project include files...
 #include "app_config.h"
 #include "app_driver_gdo.h"
-#include "app_matter_comms.h"
-#include "app_matter_closure.h"
-#include "app_utils.h"
 #include "app_log.h"
+#include "app_matter_closure.h"
+#include "app_matter_comms.h"
+#include "app_utils.h"
 
 using namespace chip::app::Clusters;
 using namespace chip::app::Clusters::Globals;
@@ -72,7 +72,10 @@ static void gdo_event_handler(const gdo_status_t *status, gdo_cb_event_t event, 
   switch (event)
   {
   case GDO_CB_EVENT_SYNCED:
-    ESP_LOGI(TAG, "GDO event: synced: %s, protocol: %s", gdo_status.synced ? "true" : "false", gdo_protocol_type_to_string(gdo_status.protocol));
+    ESP_LOGI(TAG,
+             "GDO event: synced: %s, protocol: %s",
+             gdo_status.synced ? "true" : "false",
+             gdo_protocol_type_to_string(gdo_status.protocol));
     if (gdo_status.protocol == GDO_PROTOCOL_SEC_PLUS_V2)
     {
       ESP_LOGI(TAG, "Client ID: %" PRIu32 ", Rolling code: %" PRIu32, gdo_status.client_id, gdo_status.rolling_code);
@@ -105,13 +108,17 @@ static void gdo_event_handler(const gdo_status_t *status, gdo_cb_event_t event, 
     break;
   case GDO_CB_EVENT_DOOR_POSITION:
   {
-    ESP_LOGI(TAG, "GDO event: door: %s, %3d, target: %3d", gdo_door_state_to_string(gdo_status.door), gdo_status.door_position / 100,
+    ESP_LOGI(TAG,
+             "GDO event: door: %s, %3d, target: %3d",
+             gdo_door_state_to_string(gdo_status.door),
+             gdo_status.door_position / 100,
              (gdo_status.door_target >= 0) ? gdo_status.door_target / 100 : -1);
 
     matter_notify_door_state(gdo_status.door);
     /*
     garage_door.active = true;
-    if ((garage_door.current_state != gdo_to_homekit_door_current_state[gdo_status.door]) && (gdo_status.door != GDO_DOOR_STATE_UNKNOWN))
+    if ((garage_door.current_state != gdo_to_homekit_door_current_state[gdo_status.door]) && (gdo_status.door !=
+    GDO_DOOR_STATE_UNKNOWN))
     {
       // notify_homekit_current_door_state_change(gdo_to_homekit_door_current_state[gdo_status.door]);
       garage_door.current_state = gdo_to_homekit_door_current_state[gdo_status.door];
@@ -166,8 +173,13 @@ static void gdo_event_handler(const gdo_status_t *status, gdo_cb_event_t event, 
     */
     break;
   case GDO_CB_EVENT_PAIRED_DEVICES:
-    ESP_LOGI(TAG, "GDO event: paired devices, %d remotes, %d keypads, %d wall controls, %d accessories, %d total", gdo_status.paired_devices.total_remotes, gdo_status.paired_devices.total_keypads,
-             gdo_status.paired_devices.total_wall_controls, gdo_status.paired_devices.total_accessories, gdo_status.paired_devices.total_all);
+    ESP_LOGI(TAG,
+             "GDO event: paired devices, %d remotes, %d keypads, %d wall controls, %d accessories, %d total",
+             gdo_status.paired_devices.total_remotes,
+             gdo_status.paired_devices.total_keypads,
+             gdo_status.paired_devices.total_wall_controls,
+             gdo_status.paired_devices.total_accessories,
+             gdo_status.paired_devices.total_all);
     break;
   case GDO_CB_EVENT_OPEN_DURATION_MEASUREMENT:
     ESP_LOGI(TAG, "GDO event: open duration: %dms (%s)", gdo_status.open_ms, localTimeString());
@@ -197,7 +209,12 @@ void app_driver_gdo_comms_init()
   if (gdo_comms_init_done)
     return;
 
-  ESP_LOGI(TAG, "Initialize GDO communications on UART%d (TX: %d, RX: %d), Obstruction pin: %d", UART_NUM_1, CONFIG_GDO_UART_TX_PIN, CONFIG_GDO_UART_RX_PIN, CONFIG_GDO_OBST_PIN);
+  ESP_LOGI(TAG,
+           "Initialize GDO communications on UART%d (TX: %d, RX: %d), Obstruction pin: %d",
+           UART_NUM_1,
+           CONFIG_GDO_UART_TX_PIN,
+           CONFIG_GDO_UART_RX_PIN,
+           CONFIG_GDO_OBST_PIN);
 
   esp_err_t err = ESP_OK;
 
@@ -314,7 +331,10 @@ extern void app_driver_init_matter()
     matter_notify_obstruction_state(gdo_status.obstruction == gdo_obstruction_state_t::GDO_OBSTRUCTION_STATE_OBSTRUCTED);
 }
 
-gdo_door_state_t app_driver_get_door_state() { return gdo_status.door; }
+gdo_door_state_t app_driver_get_door_state()
+{
+  return gdo_status.door;
+}
 
 /****************************************************************************
  * Notification from Matter that some attribute has changed

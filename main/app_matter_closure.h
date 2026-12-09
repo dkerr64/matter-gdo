@@ -15,7 +15,6 @@ class ClosureDelegate;
 // Extern the closure delegate instance
 extern ClosureDelegate closure_delegate;
 
-
 // Extern the cluster instances
 extern chip::app::Clusters::ClosureControl::ClosureControlCluster *control_cluster;
 extern chip::app::Clusters::ClosureDimension::ClosureDimensionCluster *dimension_cluster;

@@ -35,8 +35,8 @@ using namespace chip::app::Clusters::ModeSelect;
 using namespace esp_matter;
 using namespace esp_matter::attribute;
 
-using chip::Optional;
 using chip::ElapsedS;
+using chip::Optional;
 
 /****************************************************************************
  * Global closure cluster instances and state
@@ -56,7 +56,8 @@ static constexpr const uint32_t DEFAULT_EXPECTED_CALIBRATION_MS = 120 * 1000;
  */
 static void matter_calibrate_task(void *arg)
 {
-  enum class CalState {
+  enum class CalState
+  {
     kStart,       // Determine initial door state
     kInitOpening, // Door position unknown, moving to fully open
     kOpen1,       // Door started closed: open first...
@@ -70,7 +71,11 @@ static void matter_calibrate_task(void *arg)
 
   // Issue a command, then block until a door state notification arrives.
   // Returns true if the door ended in the expected state.
-  enum class Move { to_open, to_closed };
+  enum class Move
+  {
+    to_open,
+    to_closed
+  };
   auto move_door = [](Move move) -> bool
   {
     const gdo_door_state_t expected = (move == Move::to_open) ? GDO_DOOR_STATE_OPEN : GDO_DOOR_STATE_CLOSED;
@@ -152,7 +157,8 @@ static void matter_calibrate_task(void *arg)
  * Closure Cluster Delegate
  *
  */
-class ClosureDelegate : public ClosureControlClusterDelegate, public ClosureDimensionClusterDelegate {
+class ClosureDelegate : public ClosureControlClusterDelegate, public ClosureDimensionClusterDelegate
+{
 private:
   static constexpr const char *TAG = "app_matter_closure";
 
@@ -164,7 +170,8 @@ public:
     return Status::Success;
   }
 
-  Status HandleMoveToCommand(const Optional<TargetPositionEnum> &position, const Optional<bool> &latch, const Optional<Globals::ThreeLevelAutoEnum> &speed) override
+  Status HandleMoveToCommand(const Optional<TargetPositionEnum> &position, const Optional<bool> &latch,
+                             const Optional<Globals::ThreeLevelAutoEnum> &speed) override
   {
     if (position.HasValue())
     {
@@ -213,7 +220,8 @@ public:
 #if defined(CONFIG_FREERTOS_UNICORE) || defined(NO_CORE_PINNING)
     if (xTaskCreate(matter_calibrate_task, "matter_calibrate_task", 4096, NULL, 14, &matter_calibrate_task_handle) != pdPASS)
 #else
-    if (xTaskCreatePinnedToCore(matter_calibrate_task, "matter_calibrate_task", 4096, NULL, 14, &matter_calibrate_task_handle, 1) != pdPASS)
+    if (xTaskCreatePinnedToCore(matter_calibrate_task, "matter_calibrate_task", 4096, NULL, 14, &matter_calibrate_task_handle, 1) !=
+        pdPASS)
 #endif
     {
       ESP_LOGE(TAG, "Failed to start calibration task");
@@ -228,7 +236,8 @@ public:
     // Door must not be obstructed and must be in OPEN/CLOSED/STOPPED state
     if (gdo_status.obstruction)
       return false;
-    if (gdo_status.door != GDO_DOOR_STATE_OPEN && gdo_status.door != GDO_DOOR_STATE_CLOSED && gdo_status.door != GDO_DOOR_STATE_STOPPED)
+    if (gdo_status.door != GDO_DOOR_STATE_OPEN && gdo_status.door != GDO_DOOR_STATE_CLOSED &&
+        gdo_status.door != GDO_DOOR_STATE_STOPPED)
       return false;
     return true;
   }
@@ -271,7 +280,8 @@ public:
     return ElapsedS(0);
   }
 
-  Status HandleSetTarget(const Optional<uint16_t> &position, const Optional<bool> &latch, const Optional<Globals::ThreeLevelAutoEnum> &speed) override
+  Status HandleSetTarget(const Optional<uint16_t> &position, const Optional<bool> &latch,
+                         const Optional<Globals::ThreeLevelAutoEnum> &speed) override
   {
     if (position.HasValue())
     {
@@ -280,7 +290,8 @@ public:
     return Status::Success;
   }
 
-  Status HandleStep(const StepDirectionEnum &direction, const uint16_t &numberOfSteps, const Optional<Globals::ThreeLevelAutoEnum> &speed) override
+  Status HandleStep(const StepDirectionEnum &direction, const uint16_t &numberOfSteps,
+                    const Optional<Globals::ThreeLevelAutoEnum> &speed) override
   {
     ESP_LOGW(TAG, "TODO: HandleStep called with direction %s", ENUM_NAME(direction));
     return Status::Success;
@@ -336,7 +347,8 @@ static void set_current_state(CurrentPositionEnum context)
   static uint32_t previous_door_position = UINT32_MAX;
   if (position != context || previous_door_position != gdo_status.door_position)
   {
-    ESP_LOGD(TAG, "Current position: %s, change to: %s (%u%%)", ENUM_NAME(position), ENUM_NAME(context), gdo_status.door_position / 100);
+    ESP_LOGD(
+        TAG, "Current position: %s, change to: %s (%u%%)", ENUM_NAME(position), ENUM_NAME(context), gdo_status.door_position / 100);
     previous_door_position = gdo_status.door_position;
   }
 
@@ -347,9 +359,13 @@ static void set_current_state(CurrentPositionEnum context)
   }
   else
   {
-    chip::Percent100ths posValue = (context == CurrentPositionEnum::kPartiallyOpened) ? gdo_status.door_position : (context == CurrentPositionEnum::kFullyOpened) ? 0 : 10000;
-    GenericOverallCurrentState state(chip::Optional(MakeNullable(context)), chip::NullOptional, chip::NullOptional, chip::NullOptional);
-    GenericDimensionStateStruct dimension(chip::Optional(chip::app::DataModel::MakeNullable(posValue)), chip::NullOptional, chip::NullOptional);
+    chip::Percent100ths posValue = (context == CurrentPositionEnum::kPartiallyOpened) ? gdo_status.door_position
+                                   : (context == CurrentPositionEnum::kFullyOpened)   ? 0
+                                                                                      : 10000;
+    GenericOverallCurrentState state(
+        chip::Optional(MakeNullable(context)), chip::NullOptional, chip::NullOptional, chip::NullOptional);
+    GenericDimensionStateStruct dimension(
+        chip::Optional(chip::app::DataModel::MakeNullable(posValue)), chip::NullOptional, chip::NullOptional);
     if ((err = control_cluster->SetOverallCurrentState(Nullable<GenericOverallCurrentState>(state))) == CHIP_NO_ERROR)
       err = dimension_cluster->SetCurrentState(Nullable<GenericDimensionStateStruct>(dimension));
   }
@@ -378,7 +394,8 @@ static void set_overall_target_state(TargetPositionEnum context)
   {
     GenericOverallTargetState state(chip::Optional(MakeNullable(context)), chip::NullOptional, chip::NullOptional);
     chip::Percent100ths posValue = (context == TargetPositionEnum::kMoveToFullyOpen) ? 0 : 10000;
-    GenericDimensionStateStruct dimension(chip::Optional(chip::app::DataModel::MakeNullable(posValue)), chip::NullOptional, chip::NullOptional);
+    GenericDimensionStateStruct dimension(
+        chip::Optional(chip::app::DataModel::MakeNullable(posValue)), chip::NullOptional, chip::NullOptional);
     if ((err = control_cluster->SetOverallTargetState(Nullable<GenericOverallTargetState>(state))) == CHIP_NO_ERROR)
       err = dimension_cluster->SetTargetState(Nullable<GenericDimensionStateStruct>(dimension));
   }
@@ -393,17 +410,18 @@ esp_err_t matter_notify_light_state(bool light_on)
   if (!matter_comms_init_done)
     return ESP_OK;
 
-  ChipLogIfFalse(CHIP_NO_ERROR == chip::DeviceLayer::PlatformMgr().ScheduleWork(
-                                      [](intptr_t arg)
-                                      {
-                                        esp_matter_attr_val_t val;
-                                        attribute::get_val(attribute::get(light_endpoint_id, OnOff::Id, OnOff::Attributes::OnOff::Id), &val);
-                                        ESP_LOGD(TAG, "Current light state: %s, set to %s", val.val.b ? "ON" : "OFF", arg ? "ON" : "OFF");
-                                        val.val.b = arg;
-                                        // report() will not call callbacks, but will inform clients of the change.
-                                        attribute::report(light_endpoint_id, OnOff::Id, OnOff::Attributes::OnOff::Id, &val);
-                                      },
-                                      light_on));
+  ChipLogIfFalse(CHIP_NO_ERROR ==
+                 chip::DeviceLayer::PlatformMgr().ScheduleWork(
+                     [](intptr_t arg)
+                     {
+                       esp_matter_attr_val_t val;
+                       attribute::get_val(attribute::get(light_endpoint_id, OnOff::Id, OnOff::Attributes::OnOff::Id), &val);
+                       ESP_LOGD(TAG, "Current light state: %s, set to %s", val.val.b ? "ON" : "OFF", arg ? "ON" : "OFF");
+                       val.val.b = arg;
+                       // report() will not call callbacks, but will inform clients of the change.
+                       attribute::report(light_endpoint_id, OnOff::Id, OnOff::Attributes::OnOff::Id, &val);
+                     },
+                     light_on));
   return ESP_OK;
 }
 
@@ -412,17 +430,18 @@ esp_err_t matter_notify_lock_state(bool lock_on)
   if (!matter_comms_init_done)
     return ESP_OK;
 
-  ChipLogIfFalse(CHIP_NO_ERROR == chip::DeviceLayer::PlatformMgr().ScheduleWork(
-                                      [](intptr_t arg)
-                                      {
-                                        esp_matter_attr_val_t val;
-                                        attribute::get_val(attribute::get(lock_endpoint_id, DoorLock::Id, DoorLock::Attributes::LockState::Id), &val);
-                                        ESP_LOGD(TAG, "Current Remotes lock state: %s, set to %s", val.val.b ? "ON" : "OFF", arg ? "ON" : "OFF");
-                                        val.val.b = arg;
-                                        // report() will not call callbacks, but will inform clients of the change.
-                                        attribute::report(lock_endpoint_id, DoorLock::Id, DoorLock::Attributes::LockState::Id, &val);
-                                      },
-                                      lock_on));
+  ChipLogIfFalse(CHIP_NO_ERROR ==
+                 chip::DeviceLayer::PlatformMgr().ScheduleWork(
+                     [](intptr_t arg)
+                     {
+                       esp_matter_attr_val_t val;
+                       attribute::get_val(attribute::get(lock_endpoint_id, DoorLock::Id, DoorLock::Attributes::LockState::Id), &val);
+                       ESP_LOGD(TAG, "Current Remotes lock state: %s, set to %s", val.val.b ? "ON" : "OFF", arg ? "ON" : "OFF");
+                       val.val.b = arg;
+                       // report() will not call callbacks, but will inform clients of the change.
+                       attribute::report(lock_endpoint_id, DoorLock::Id, DoorLock::Attributes::LockState::Id, &val);
+                     },
+                     lock_on));
   return ESP_OK;
 }
 
@@ -431,15 +450,18 @@ esp_err_t matter_notify_occupancy_state(bool occupied)
   if (!matter_comms_init_done)
     return ESP_OK;
 
-  ChipLogIfFalse(CHIP_NO_ERROR == chip::DeviceLayer::PlatformMgr().ScheduleWork(
-                                      [](intptr_t arg)
-                                      {
-                                        esp_matter_attr_val_t val = esp_matter_bitmap8(arg ? chip::to_underlying(OccupancySensing::OccupancyBitmap::kOccupied) : 0);
-                                        ESP_LOGD(TAG, "Set occupancy state to %s", arg ? "OCCUPIED" : "UNOCCUPIED");
-                                        // report() will not call callbacks, but will inform clients of the change.
-                                        attribute::report(occupancy_endpoint_id, OccupancySensing::Id, OccupancySensing::Attributes::Occupancy::Id, &val);
-                                      },
-                                      occupied));
+  ChipLogIfFalse(CHIP_NO_ERROR ==
+                 chip::DeviceLayer::PlatformMgr().ScheduleWork(
+                     [](intptr_t arg)
+                     {
+                       esp_matter_attr_val_t val =
+                           esp_matter_bitmap8(arg ? chip::to_underlying(OccupancySensing::OccupancyBitmap::kOccupied) : 0);
+                       ESP_LOGD(TAG, "Set occupancy state to %s", arg ? "OCCUPIED" : "UNOCCUPIED");
+                       // report() will not call callbacks, but will inform clients of the change.
+                       attribute::report(
+                           occupancy_endpoint_id, OccupancySensing::Id, OccupancySensing::Attributes::Occupancy::Id, &val);
+                     },
+                     occupied));
   return ESP_OK;
 }
 
@@ -449,7 +471,8 @@ esp_err_t matter_notify_door_state(gdo_door_state_t door_state)
     return ESP_OK;
 
   Nullable<GenericOverallCurrentState> state = control_cluster->GetOverallCurrentState();
-  CurrentPositionEnum current_position = (!state.IsNull()) ? state.Value().position.Value().Value() : CurrentPositionEnum::kUnknownEnumValue;
+  CurrentPositionEnum current_position =
+      (!state.IsNull()) ? state.Value().position.Value().Value() : CurrentPositionEnum::kUnknownEnumValue;
 
   switch (door_state)
   {
@@ -552,7 +575,8 @@ esp_err_t matter_notify_obstruction_state(bool obstructed)
                                         if (arg)
                                         {
                                           //  Obstruction detected
-                                          ChipLogIfFalse(CHIP_NO_ERROR == control_cluster->AddErrorToCurrentErrorList(ClosureErrorEnum::kBlockedBySensor));
+                                          ChipLogIfFalse(CHIP_NO_ERROR == control_cluster->AddErrorToCurrentErrorList(
+                                                                              ClosureErrorEnum::kBlockedBySensor));
                                           set_main_state(MainStateEnum::kError);
                                         }
                                         else

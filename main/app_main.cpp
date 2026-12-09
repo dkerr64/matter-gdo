@@ -31,21 +31,21 @@ static constexpr char *TAG = "app_main";
 #include <esp_openthread_types.h>
 #include <platform/ESP32/OpenthreadLauncher.h>
 
-#define ESP_OPENTHREAD_DEFAULT_RADIO_CONFIG()                                                                                                                                                          \
-  {                                                                                                                                                                                                    \
-      .radio_mode = RADIO_MODE_NATIVE,                                                                                                                                                                 \
+#define ESP_OPENTHREAD_DEFAULT_RADIO_CONFIG()                                                                                         \
+  {                                                                                                                                   \
+      .radio_mode = RADIO_MODE_NATIVE,                                                                                                \
   }
 
-#define ESP_OPENTHREAD_DEFAULT_HOST_CONFIG()                                                                                                                                                           \
-  {                                                                                                                                                                                                    \
-      .host_connection_mode = HOST_CONNECTION_MODE_NONE,                                                                                                                                               \
+#define ESP_OPENTHREAD_DEFAULT_HOST_CONFIG()                                                                                          \
+  {                                                                                                                                   \
+      .host_connection_mode = HOST_CONNECTION_MODE_NONE,                                                                              \
   }
 
-#define ESP_OPENTHREAD_DEFAULT_PORT_CONFIG()                                                                                                                                                           \
-  {                                                                                                                                                                                                    \
-      .storage_partition_name = "nvs",                                                                                                                                                                 \
-      .netif_queue_size = 10,                                                                                                                                                                          \
-      .task_queue_size = 10,                                                                                                                                                                           \
+#define ESP_OPENTHREAD_DEFAULT_PORT_CONFIG()                                                                                          \
+  {                                                                                                                                   \
+      .storage_partition_name = "nvs",                                                                                                \
+      .netif_queue_size = 10,                                                                                                         \
+      .task_queue_size = 10,                                                                                                          \
   }
 #endif
 
@@ -67,7 +67,10 @@ extern "C" void app_main()
   int logLevel = read_nvs_int(cfg_logLevel, ESP_LOG_INFO);
   if (logLevel > LOG_LOCAL_LEVEL)
   {
-    ESP_LOGW(TAG, "Log level %s exceeds maximum allowed, capping to %s", ENUM_CAST_NAME(esp_log_level_t, logLevel), ENUM_CAST_NAME(esp_log_level_t, LOG_LOCAL_LEVEL));
+    ESP_LOGW(TAG,
+             "Log level %s exceeds maximum allowed, capping to %s",
+             ENUM_CAST_NAME(esp_log_level_t, logLevel),
+             ENUM_CAST_NAME(esp_log_level_t, LOG_LOCAL_LEVEL));
   }
   else
   {

@@ -50,7 +50,8 @@ static bool syslog_enabled = false;
 #endif // CONFIG_GDO_ENABLE_SYSLOG
 static bool ntp_server_enabled = false;
 
-struct ActionState {
+struct ActionState
+{
   uint16_t actionID;
   const char *name; // Human readable string value, max 128 char (assume including null terminator)
   ActionTypeEnum type;
@@ -64,7 +65,8 @@ static ActionState action_list[] = {
         .actionID = 0,
         .name = "Test",
         .type = ActionTypeEnum::kOther,
-        .supportedCommands = chip::BitMask<CommandBits>(CommandBits::kStartAction, CommandBits::kStopAction, CommandBits::kPauseAction),
+        .supportedCommands =
+            chip::BitMask<CommandBits>(CommandBits::kStartAction, CommandBits::kStopAction, CommandBits::kPauseAction),
         .state = []() -> ActionStateEnum
         {
           return test_action_state;
@@ -189,7 +191,8 @@ namespace chip {
 namespace app {
 namespace Clusters {
 
-class DeviceActionsDelegate : public Actions::Delegate {
+class DeviceActionsDelegate : public Actions::Delegate
+{
 public:
   // No actions or endpoint lists are defined yet.
   CHIP_ERROR ReadActionAtIndex(uint16_t index, Actions::ActionStructStorage &action) override
@@ -199,7 +202,12 @@ public:
     if (index < kActionCount)
     {
       const ActionState &my_action = action_list[index];
-      action.Set(my_action.actionID, CharSpan::fromCharString(my_action.name), my_action.type, 0, my_action.supportedCommands, my_action.state());
+      action.Set(my_action.actionID,
+                 CharSpan::fromCharString(my_action.name),
+                 my_action.type,
+                 0,
+                 my_action.supportedCommands,
+                 my_action.state());
       return CHIP_NO_ERROR;
     }
     else

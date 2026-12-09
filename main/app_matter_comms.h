@@ -35,8 +35,6 @@
 #include <platform/CHIPDeviceLayer.h>
 #include <platform/ESP32/ESP32FactoryDataProvider.h>
 
-
-
 extern bool matter_comms_init_done;
 
 extern uint16_t closure_endpoint_id;

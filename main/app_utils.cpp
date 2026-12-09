@@ -109,14 +109,16 @@ static void on_sntp_time_sync(struct timeval *tv)
   // Keep this callback function short and simple. Do not use our logging functions
   clockSet = tv->tv_sec;
   settimeofday(tv, nullptr);
-  ChipLogIfFalse(CHIP_NO_ERROR == chip::DeviceLayer::PlatformMgr().ScheduleWork(
-                                      [](intptr_t arg)
-                                      {
-                                        // Notify the TimeSynchronization cluster of the time sync completion
-                                        using namespace chip::app::Clusters::TimeSynchronization;
-                                        GetClusterInstance()->OnTimeSyncCompletionFn(TimeSourceEnum::kNonMatterSNTP, GranularityEnum::kMillisecondsGranularity);
-                                        ESP_LOGI(TAG, "System clock synchronized with SNTP at: %s (%s UTC)", localTimeString(), timeString());
-                                      }));
+  ChipLogIfFalse(CHIP_NO_ERROR ==
+                 chip::DeviceLayer::PlatformMgr().ScheduleWork(
+                     [](intptr_t arg)
+                     {
+                       // Notify the TimeSynchronization cluster of the time sync completion
+                       using namespace chip::app::Clusters::TimeSynchronization;
+                       GetClusterInstance()->OnTimeSyncCompletionFn(TimeSourceEnum::kNonMatterSNTP,
+                                                                    GranularityEnum::kMillisecondsGranularity);
+                       ESP_LOGI(TAG, "System clock synchronized with SNTP at: %s (%s UTC)", localTimeString(), timeString());
+                     }));
 }
 
 void initialize_sntp()
@@ -155,8 +157,13 @@ void printTaskInfo(const char *buf)
     printf("Name                    Core\tPri\tStack\tState\n");
     for (size_t i = 0; i < count; i++)
     {
-      printf("%s\t%s\t%4d\t%3d\t%5d\t%s\n", const_cast<char *>(tasks[i].pcTaskName), strlen(const_cast<char *>(tasks[i].pcTaskName)) > 7 ? "" : "\t",
-             (int)(tasks[i].xCoreID < 16) ? tasks[i].xCoreID : -1, (int)tasks[i].uxBasePriority, (int)tasks[i].usStackHighWaterMark, (magic_enum::enum_name(tasks[i].eCurrentState)).data());
+      printf("%s\t%s\t%4d\t%3d\t%5d\t%s\n",
+             const_cast<char *>(tasks[i].pcTaskName),
+             strlen(const_cast<char *>(tasks[i].pcTaskName)) > 7 ? "" : "\t",
+             (int)(tasks[i].xCoreID < 16) ? tasks[i].xCoreID : -1,
+             (int)tasks[i].uxBasePriority,
+             (int)tasks[i].usStackHighWaterMark,
+             (magic_enum::enum_name(tasks[i].eCurrentState)).data());
     }
     printf("-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-\n\n");
   }
@@ -218,5 +225,5 @@ void reset_door()
   erase_nvs_data(cfg_openHistory);
   erase_nvs_data(cfg_closeHistory);
   app_driver_gdo_comms_init();
-  //esp_restart();
+  // esp_restart();
 }

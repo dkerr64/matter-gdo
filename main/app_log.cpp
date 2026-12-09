@@ -40,7 +40,8 @@ vprintf_like_t old_vprintf = nullptr;
 #define LOG_BUFFER_SIZE (1024 * 16)
 #define LINE_BUFFER_SIZE 512
 
-typedef struct logBuffer {
+typedef struct logBuffer
+{
   uint32_t wrapped;
   uint32_t head;
   uint32_t tail;                                                                // points to the start of valid data in the buffer
@@ -51,7 +52,8 @@ static char *lineBuffer = NULL;     // Buffer to hold a single line of log messa
 static SemaphoreHandle_t logMutex = NULL;
 
 #ifdef CONFIG_GDO_ENABLE_SYSLOG
-typedef struct syslogServer {
+typedef struct syslogServer
+{
   uint16_t port;
   esp_ip6_addr_t IPv6;
 } syslogServer;
@@ -84,19 +86,22 @@ static constexpr uint16_t kDnsTypePtr = 12;
 static constexpr uint16_t kDnsTypeAaaa = 28;
 static constexpr uint16_t kDnsTypeSrv = 33;
 
-struct SrvRecord {
+struct SrvRecord
+{
   char owner[128];
   char target[128];
   uint16_t port;
 };
 
-struct AaaaRecord {
+struct AaaaRecord
+{
   char name[128];
   esp_ip6_addr_t addr;
 };
 
 #if defined(CONFIG_OPENTHREAD_DNS_CLIENT)
-struct ThreadDnsResult {
+struct ThreadDnsResult
+{
   TaskHandle_t task;
   otError error;
   char instances[kMaxRecords][64];
@@ -167,7 +172,8 @@ static void find_thread_service(const char *service_name, const char *proto)
     return;
   }
   otInstance *instance = esp_openthread_get_instance();
-  otError error = instance ? otDnsClientBrowse(instance, query_name, thread_dns_browse_callback, &result, nullptr) : OT_ERROR_INVALID_STATE;
+  otError error =
+      instance ? otDnsClientBrowse(instance, query_name, thread_dns_browse_callback, &result, nullptr) : OT_ERROR_INVALID_STATE;
   esp_openthread_lock_release();
   if (error != OT_ERROR_NONE)
   {
@@ -193,7 +199,8 @@ static void find_thread_service(const char *service_name, const char *proto)
       ESP_LOGW(TAG, "Failed to acquire Thread lock for DNS-SD resolve");
       return;
     }
-    error = otDnsClientResolveServiceAndHostAddress(instance, result.instances[i], query_name, thread_dns_resolve_callback, &result, nullptr);
+    error = otDnsClientResolveServiceAndHostAddress(
+        instance, result.instances[i], query_name, thread_dns_resolve_callback, &result, nullptr);
     esp_openthread_lock_release();
     if (error != OT_ERROR_NONE)
     {
@@ -584,7 +591,8 @@ void syslog_discovery_task(void *arg)
   }
   else
   {
-    ESP_LOGW(TAG, "Syslog discovery task exiting, server not found (stack high water mark: %u bytes)", uxTaskGetStackHighWaterMark(NULL));
+    ESP_LOGW(
+        TAG, "Syslog discovery task exiting, server not found (stack high water mark: %u bytes)", uxTaskGetStackHighWaterMark(NULL));
     syslogDiscoveryStarted = false;
   }
   vTaskDelete(NULL);
@@ -919,7 +927,10 @@ void chipLogger(const char *module, uint8_t category, const char *msg, va_list a
 }
 
 #ifdef CONFIG_GDO_ENABLE_SYSLOG
-bool app_log_is_syslog_enabled() { return syslogEnabledFlag; }
+bool app_log_is_syslog_enabled()
+{
+  return syslogEnabledFlag;
+}
 
 void app_log_set_syslog_enabled(bool enabled)
 {

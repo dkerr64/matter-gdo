@@ -17,15 +17,15 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
-#define ABORT_APP_ON_FAILURE(x, ...)                                                                                                                                                                   \
-  do                                                                                                                                                                                                   \
-  {                                                                                                                                                                                                    \
-    if (!(unlikely(x)))                                                                                                                                                                                \
-    {                                                                                                                                                                                                  \
-      __VA_ARGS__;                                                                                                                                                                                     \
-      vTaskDelay(5000 / portTICK_PERIOD_MS);                                                                                                                                                           \
-      abort();                                                                                                                                                                                         \
-    }                                                                                                                                                                                                  \
+#define ABORT_APP_ON_FAILURE(x, ...)                                                                                                  \
+  do                                                                                                                                  \
+  {                                                                                                                                   \
+    if (!(unlikely(x)))                                                                                                               \
+    {                                                                                                                                 \
+      __VA_ARGS__;                                                                                                                    \
+      vTaskDelay(5000 / portTICK_PERIOD_MS);                                                                                          \
+      abort();                                                                                                                        \
+    }                                                                                                                                 \
   } while (0)
 
 typedef int64_t _millis_t;
@@ -38,7 +38,7 @@ extern char *localTimeString(time_t reqTime = 0);
 extern char *toHHMMSSmmm(_millis_t t = _millis());
 extern bool enableNTP;
 extern bool get_auto_timezone();
-//#define NTP_SERVER "time.google.com" // pick one that resolves IPv6 addresses
+// #define NTP_SERVER "time.google.com" // pick one that resolves IPv6 addresses
 #define NTP_IPV6_ADDRESS "2001:4860:4806:8::" // Google's IPv6 NTP server address
 
 #ifdef CONFIG_FREERTOS_USE_TRACE_FACILITY

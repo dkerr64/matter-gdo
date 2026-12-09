@@ -22,7 +22,8 @@ constexpr const char cfg_rollingCode[] = "rolling";
 constexpr const char cfg_openHistory[] = "open_history";
 constexpr const char cfg_closeHistory[] = "close_history";
 
-class nvRamClass {
+class nvRamClass
+{
 private:
   nvs_handle_t nvHandle;
   static nvRamClass *instancePtr;

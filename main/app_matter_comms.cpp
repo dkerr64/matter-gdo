@@ -65,8 +65,7 @@ constexpr uint16_t k_timeout_seconds = 300;
 
 void emberAfDoorLockClusterInitCallback(chip::EndpointId) {}
 
-bool emberAfPluginDoorLockOnDoorLockCommand(chip::EndpointId,
-                                            const chip::app::DataModel::Nullable<chip::FabricIndex> &,
+bool emberAfPluginDoorLockOnDoorLockCommand(chip::EndpointId, const chip::app::DataModel::Nullable<chip::FabricIndex> &,
                                             const chip::app::DataModel::Nullable<chip::NodeId> &,
                                             const chip::Optional<chip::ByteSpan> &,
                                             chip::app::Clusters::DoorLock::OperationErrorEnum &error)
@@ -83,8 +82,7 @@ bool emberAfPluginDoorLockOnDoorLockCommand(chip::EndpointId,
   return true;
 }
 
-bool emberAfPluginDoorLockOnDoorUnlockCommand(chip::EndpointId,
-                                              const chip::app::DataModel::Nullable<chip::FabricIndex> &,
+bool emberAfPluginDoorLockOnDoorUnlockCommand(chip::EndpointId, const chip::app::DataModel::Nullable<chip::FabricIndex> &,
                                               const chip::app::DataModel::Nullable<chip::NodeId> &,
                                               const chip::Optional<chip::ByteSpan> &,
                                               chip::app::Clusters::DoorLock::OperationErrorEnum &error)
@@ -101,7 +99,8 @@ bool emberAfPluginDoorLockOnDoorUnlockCommand(chip::EndpointId,
   return true;
 }
 
-static esp_err_t app_identification_cb(identification::callback_type_t type, uint16_t endpoint_id, uint8_t effect_id, uint8_t effect_variant, void *priv_data)
+static esp_err_t app_identification_cb(identification::callback_type_t type, uint16_t endpoint_id, uint8_t effect_id,
+                                       uint8_t effect_variant, void *priv_data)
 {
   ESP_LOGI(TAG, "Identification callback: type: %u, effect: %u, variant: %u", type, effect_id, effect_variant);
   return ESP_OK;
@@ -228,7 +227,8 @@ static const char *attribute_name(uint32_t cluster_id, uint32_t attribute_id)
 // implementation shall handle the desired attributes and return an appropriate
 // error code. If the attribute is not of your interest, please do not return an
 // error code and strictly return ESP_OK.
-static esp_err_t app_attribute_update_cb(attribute::callback_type_t type, uint16_t endpoint_id, uint32_t cluster_id, uint32_t attribute_id, esp_matter_attr_val_t *val, void *priv_data)
+static esp_err_t app_attribute_update_cb(attribute::callback_type_t type, uint16_t endpoint_id, uint32_t cluster_id,
+                                         uint32_t attribute_id, esp_matter_attr_val_t *val, void *priv_data)
 {
   uint32_t int_val = static_cast<uint32_t>(attr_val_as_int64(val));
   ESP_LOGI(TAG,
@@ -287,7 +287,10 @@ static esp_err_t app_attribute_update_cb(attribute::callback_type_t type, uint16
 
       if (int_val != read_nvs_int(cfg_doorProtocol))
       {
-        ESP_LOGI(TAG, "Mode select attribute changed to %d (%s)", int_val, gdo_protocol_type_to_string(static_cast<gdo_protocol_type_t>(int_val)));
+        ESP_LOGI(TAG,
+                 "Mode select attribute changed to %d (%s)",
+                 int_val,
+                 gdo_protocol_type_to_string(static_cast<gdo_protocol_type_t>(int_val)));
         write_nvs_int(cfg_doorProtocol, int_val);
         app_driver_gdo_comms_shutdown();
         app_driver_gdo_comms_init();
@@ -301,7 +304,8 @@ static esp_err_t app_attribute_update_cb(attribute::callback_type_t type, uint16
       }
       else if (int_val == (uint32_t)GdoMode::Calibrate || int_val == (uint32_t)GdoMode::CalibrateAuto)
       {
-        // Using mode_select to trigger calibration as current clients (like Home Assistant) do not have a dedicated calibration command yet
+        // Using mode_select to trigger calibration as current clients (like Home Assistant) do not have a dedicated calibration
+      command yet
         // TODO: Remove/replace with a dedicated calibration command when available
         bool automatic = (int_val == (uint32_t)GdoMode::CalibrateAuto);
         ESP_LOGI(TAG, "Mode select attribute triggered %s calibration", automatic ? "automatic" : "simple");
@@ -369,7 +373,8 @@ static void matter_event_cb(const ChipDeviceEvent *event, intptr_t arg)
          * credentials and still has IP connectivity so, only advertising on
          * DNS-SD.
          */
-        CHIP_ERROR err = commissionMgr.OpenBasicCommissioningWindow(kTimeoutSeconds, chip::CommissioningWindowAdvertisement::kDnssdOnly);
+        CHIP_ERROR err =
+            commissionMgr.OpenBasicCommissioningWindow(kTimeoutSeconds, chip::CommissioningWindowAdvertisement::kDnssdOnly);
         if (err != CHIP_NO_ERROR)
         {
           ESP_LOGE(TAG, "Failed to open commissioning window, err:%" CHIP_ERROR_FORMAT, err.Format());
@@ -435,7 +440,9 @@ static void matter_event_cb(const ChipDeviceEvent *event, intptr_t arg)
     break;
   }
   case chip::DeviceLayer::DeviceEventType::kWiFiConnectivityChange:
-    ESP_LOGI(TAG, "Wi-Fi connectivity change: %s", ENUM_CAST_NAME(chip::DeviceLayer::ConnectivityChange, event->WiFiConnectivityChange.Result));
+    ESP_LOGI(TAG,
+             "Wi-Fi connectivity change: %s",
+             ENUM_CAST_NAME(chip::DeviceLayer::ConnectivityChange, event->WiFiConnectivityChange.Result));
     break;
 
   case chip::DeviceLayer::DeviceEventType::kInternetConnectivityChange:
@@ -486,8 +493,12 @@ static void matter_event_cb(const ChipDeviceEvent *event, intptr_t arg)
   case chip::DeviceLayer::DeviceEventType::kThreadStateChange:
   {
     auto &eventData = event->ThreadStateChange;
-    ESP_LOGD(
-        TAG, "Thread state change event: role: %d, address: %d, net data: %d, child nodes: %d", eventData.RoleChanged, eventData.AddressChanged, eventData.NetDataChanged, eventData.ChildNodesChanged);
+    ESP_LOGD(TAG,
+             "Thread state change event: role: %d, address: %d, net data: %d, child nodes: %d",
+             eventData.RoleChanged,
+             eventData.AddressChanged,
+             eventData.NetDataChanged,
+             eventData.ChildNodesChanged);
     break;
   }
 
@@ -522,7 +533,8 @@ namespace app {
 namespace Clusters {
 namespace ModeSelect {
 
-class GdoSupportedModesManager : public SupportedModesManager {
+class GdoSupportedModesManager : public SupportedModesManager
+{
 private:
   using ModeOption = Structs::ModeOptionStruct::Type;
 
@@ -533,7 +545,8 @@ private:
     mode_options[0] = {CharSpan::fromCharString("Automatic"), static_cast<uint8_t>(0), {}};
     for (size_t i = 1; i < GDO_PROTOCOL_MAX; ++i)
     {
-      mode_options[i] = {CharSpan::fromCharString(gdo_protocol_type_to_string(static_cast<gdo_protocol_type_t>(i))), static_cast<uint8_t>(i), {}};
+      mode_options[i] = {
+          CharSpan::fromCharString(gdo_protocol_type_to_string(static_cast<gdo_protocol_type_t>(i))), static_cast<uint8_t>(i), {}};
     }
     count = GDO_PROTOCOL_MAX;
     return mode_options;
@@ -584,7 +597,8 @@ static GdoSupportedModesManager mode_select_manager;
 /****************************************************************************
  * Device instance info: factory partition values, except a MAC based serial number.
  */
-class GdoDeviceInstanceInfoProvider : public chip::DeviceLayer::ESP32FactoryDataProvider {
+class GdoDeviceInstanceInfoProvider : public chip::DeviceLayer::ESP32FactoryDataProvider
+{
 public:
   CHIP_ERROR GetSerialNumber(char *buf, size_t bufSize) override
   {
@@ -670,7 +684,8 @@ extern void matter_comms_init()
 
   // #1 Create a Closure Control endpoint
   closure::config_t closure_config = {};
-  closure_config.closure_control.feature_flags = cluster::closure_control::feature::positioning::get_id() | cluster::closure_control::feature::calibration::get_id();
+  closure_config.closure_control.feature_flags =
+      cluster::closure_control::feature::positioning::get_id() | cluster::closure_control::feature::calibration::get_id();
   endpoint_t *closure_endpoint = closure::create(node, &closure_config, ENDPOINT_FLAG_NONE, nullptr);
   closure_endpoint_id = endpoint::get_id(closure_endpoint);
   closure_set_control_delegate(closure_endpoint_id);
@@ -678,7 +693,8 @@ extern void matter_comms_init()
 
   // #2 Create a Closure Dimension endpoint (child of Closure Control)
   closure_panel::config_t closure_dimension = {};
-  closure_dimension.closure_dimension.feature_flags = cluster::closure_dimension::feature::positioning::get_id() | cluster::closure_dimension::feature::translation::get_id();
+  closure_dimension.closure_dimension.feature_flags =
+      cluster::closure_dimension::feature::positioning::get_id() | cluster::closure_dimension::feature::translation::get_id();
   endpoint_t *dimension_endpoint = closure_panel::create(node, &closure_dimension, ENDPOINT_FLAG_NONE, nullptr);
   dimension_endpoint_id = endpoint::get_id(dimension_endpoint);
   // 2500 represents 25%, this means we will set door to 1/4 steps between open
@@ -715,15 +731,16 @@ extern void matter_comms_init()
   occupancy_config.occupancy_sensing.feature_flags = chip::to_underlying(OccupancySensing::Feature::kPassiveInfrared);
   // Keep deprecated sensor type bitmap set too, for clients that don't yet read the Feature flags.
   occupancy_config.occupancy_sensing.occupancy_sensor_type = chip::to_underlying(OccupancySensing::OccupancySensorTypeEnum::kPir);
-  occupancy_config.occupancy_sensing.occupancy_sensor_type_bitmap = chip::to_underlying(OccupancySensing::OccupancySensorTypeBitmap::kPir);
+  occupancy_config.occupancy_sensing.occupancy_sensor_type_bitmap =
+      chip::to_underlying(OccupancySensing::OccupancySensorTypeBitmap::kPir);
   endpoint_t *occupancy_endpoint = occupancy_sensor::create(node, &occupancy_config, ENDPOINT_FLAG_NONE, nullptr);
   occupancy_endpoint_id = endpoint::get_id(occupancy_endpoint);
   cluster_t *cluster = cluster::get(occupancy_endpoint, OccupancySensing::Id);
 
   cluster::occupancy_sensing::attribute::create_hold_time(cluster, 3);
   // We should pass in a TLV-encoded structure for the hold time limits instead of nullptr, 0, 0. But under the covers that is
-  // not supported yet, so we pass nullptr, 0, 0 for now.  The ESP-Matter SDK sets Min/Max/Defaults to 1, 300 and 30 seconds respectively.
-  // We can change these after the matter server has started and the cluster instance is available (see below)
+  // not supported yet, so we pass nullptr, 0, 0 for now.  The ESP-Matter SDK sets Min/Max/Defaults to 1, 300 and 30 seconds
+  // respectively. We can change these after the matter server has started and the cluster instance is available (see below)
   cluster::occupancy_sensing::attribute::create_hold_time_limits(cluster, nullptr, 0, 0);
   ESP_LOGI(TAG, "Occupancy sensor created with endpoint_id %d", occupancy_endpoint_id);
 
@@ -757,7 +774,8 @@ extern void matter_comms_init()
   control_cluster = ClosureControl::GetClusterInstance(closure_endpoint_id);
   // dimension_cluster = ClosureDimension::GetClusterInstance(dimension_endpoint_id);
   auto &registry = esp_matter::data_model::provider::get_instance().registry();
-  dimension_cluster = static_cast<ClosureDimension::ClosureDimensionCluster *>(registry.Get(ConcreteClusterPath(dimension_endpoint_id, ClosureDimension::Id)));
+  dimension_cluster = static_cast<ClosureDimension::ClosureDimensionCluster *>(
+      registry.Get(ConcreteClusterPath(dimension_endpoint_id, ClosureDimension::Id)));
   occupancy_cluster = OccupancySensing::FindClusterOnEndpoint(occupancy_endpoint_id);
 
   {
