@@ -641,7 +641,6 @@ extern void matter_comms_init()
   strcpy(node_config.root_node.basic_information.node_label, "GDO Prototype");
   // Create the mandatory Root Node device type on endpoint 0.
   node_t *node = node::create(&node_config, app_attribute_update_cb, app_identification_cb);
-  ABORT_APP_ON_FAILURE(node != nullptr, ESP_LOGE(TAG, "Failed to create Matter node"));
   endpoint_t *root_node_ep = endpoint::get_first(node);
 
   // Update the Basic Information cluster on endpoint 0.

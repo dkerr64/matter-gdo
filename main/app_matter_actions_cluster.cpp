@@ -363,7 +363,6 @@ static void actions_server_init(chip::EndpointId endpoint_id)
   }
 
   CHIP_ERROR err = esp_matter::data_model::provider::get_instance().registry().Register(actions_server.Registration());
-  ABORT_APP_ON_FAILURE(err == CHIP_NO_ERROR, ESP_LOGE(TAG, "Failed to register Actions cluster: %" CHIP_ERROR_FORMAT, err.Format()));
 }
 
 static void actions_server_shutdown(chip::EndpointId, ClusterShutdownType shutdown_type)
@@ -372,7 +371,6 @@ static void actions_server_shutdown(chip::EndpointId, ClusterShutdownType shutdo
     return;
 
   CHIP_ERROR err = esp_matter::data_model::provider::get_instance().registry().Unregister(&actions_server.Cluster(), shutdown_type);
-  ABORT_APP_ON_FAILURE(err == CHIP_NO_ERROR, ESP_LOGE(TAG, "Failed to unregister Actions cluster: %" CHIP_ERROR_FORMAT, err.Format()));
   if (shutdown_type == ClusterShutdownType::kPermanentRemove)
     actions_server.Destroy();
 }

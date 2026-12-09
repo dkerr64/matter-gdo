@@ -108,7 +108,6 @@ extern "C" void app_main()
 
 #if CONFIG_ENABLE_ENCRYPTED_OTA
   err = esp_matter_ota_requestor_encrypted_init(s_decryption_key, s_decryption_key_len);
-  ABORT_APP_ON_FAILURE(err == ESP_OK, ESP_LOGE(TAG, "Failed to initialized the encrypted OTA, err: %d", err));
 #endif // CONFIG_ENABLE_ENCRYPTED_OTA
 
 #if CONFIG_ENABLE_CHIP_SHELL
