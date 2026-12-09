@@ -58,16 +58,6 @@ static OccupancySensingCluster *occupancy_cluster = nullptr;
 
 constexpr uint16_t k_timeout_seconds = 300;
 
-// Values of the ModeSelect cluster's mode options
-enum class GdoMode : uint8_t {
-  Normal = 0,
-  Reboot = 1,
-  Calibrate = 2,
-  CalibrateAuto = 3,
-};
-
-char gdo_mode[] = "GDO Mode not yet determined";
-
 /****************************************************************************
  * Callbacks
  *
@@ -75,8 +65,11 @@ char gdo_mode[] = "GDO Mode not yet determined";
 
 void emberAfDoorLockClusterInitCallback(chip::EndpointId) {}
 
-bool emberAfPluginDoorLockOnDoorLockCommand(chip::EndpointId, const chip::app::DataModel::Nullable<chip::FabricIndex> &, const chip::app::DataModel::Nullable<chip::NodeId> &,
-                                            const chip::Optional<chip::ByteSpan> &, chip::app::Clusters::DoorLock::OperationErrorEnum &error)
+bool emberAfPluginDoorLockOnDoorLockCommand(chip::EndpointId,
+                                            const chip::app::DataModel::Nullable<chip::FabricIndex> &,
+                                            const chip::app::DataModel::Nullable<chip::NodeId> &,
+                                            const chip::Optional<chip::ByteSpan> &,
+                                            chip::app::Clusters::DoorLock::OperationErrorEnum &error)
 {
   esp_err_t result = gdo_lock();
   if (result != ESP_OK)
@@ -90,8 +83,11 @@ bool emberAfPluginDoorLockOnDoorLockCommand(chip::EndpointId, const chip::app::D
   return true;
 }
 
-bool emberAfPluginDoorLockOnDoorUnlockCommand(chip::EndpointId, const chip::app::DataModel::Nullable<chip::FabricIndex> &, const chip::app::DataModel::Nullable<chip::NodeId> &,
-                                              const chip::Optional<chip::ByteSpan> &, chip::app::Clusters::DoorLock::OperationErrorEnum &error)
+bool emberAfPluginDoorLockOnDoorUnlockCommand(chip::EndpointId,
+                                              const chip::app::DataModel::Nullable<chip::FabricIndex> &,
+                                              const chip::app::DataModel::Nullable<chip::NodeId> &,
+                                              const chip::Optional<chip::ByteSpan> &,
+                                              chip::app::Clusters::DoorLock::OperationErrorEnum &error)
 {
   esp_err_t result = gdo_unlock();
   if (result != ESP_OK)
@@ -235,8 +231,17 @@ static const char *attribute_name(uint32_t cluster_id, uint32_t attribute_id)
 static esp_err_t app_attribute_update_cb(attribute::callback_type_t type, uint16_t endpoint_id, uint32_t cluster_id, uint32_t attribute_id, esp_matter_attr_val_t *val, void *priv_data)
 {
   uint32_t int_val = static_cast<uint32_t>(attr_val_as_int64(val));
-  ESP_LOGI(TAG, "Attribute %s, endpoint: %u (%s), cluster: 0x%04x (%s), attribute: 0x%04x (%s), type: %s, value: %ld", ENUM_NAME(type), endpoint_id, endpoint_name(endpoint_id), cluster_id,
-           cluster_name(cluster_id), attribute_id, attribute_name(cluster_id, attribute_id), ENUM_NAME(val->type), int_val);
+  ESP_LOGI(TAG,
+           "Attribute %s, endpoint: %u (%s), cluster: 0x%04x (%s), attribute: 0x%04x (%s), type: %s, value: %ld",
+           ENUM_NAME(type),
+           endpoint_id,
+           endpoint_name(endpoint_id),
+           cluster_id,
+           cluster_name(cluster_id),
+           attribute_id,
+           attribute_name(cluster_id, attribute_id),
+           ENUM_NAME(val->type),
+           int_val);
 
   if (type == PRE_UPDATE)
   {
@@ -279,6 +284,15 @@ static esp_err_t app_attribute_update_cb(attribute::callback_type_t type, uint16
     {
       // Handle mode select endpoint specific attributes
       // ID = 3, Type = 8, Value = 0 (normal), 1 (reboot) or 2 (calibrate)
+
+      if (int_val != read_nvs_int(cfg_doorProtocol))
+      {
+        ESP_LOGI(TAG, "Mode select attribute changed to %d (%s)", int_val, gdo_protocol_type_to_string(static_cast<gdo_protocol_type_t>(int_val)));
+        write_nvs_int(cfg_doorProtocol, int_val);
+        app_driver_gdo_comms_shutdown();
+        app_driver_gdo_comms_init();
+      }
+      /*
       if (int_val == (uint32_t)GdoMode::Reboot)
       {
         ESP_LOGI(TAG, "Mode select attribute triggered reboot (1 second delay)");
@@ -295,6 +309,7 @@ static esp_err_t app_attribute_update_cb(attribute::callback_type_t type, uint16
         matter_set_mode((uint8_t)GdoMode::Normal); // return to normal so calibrate can be selected again
         return err;
       }
+        */
       return ESP_OK;
     }
   }
@@ -471,8 +486,8 @@ static void matter_event_cb(const ChipDeviceEvent *event, intptr_t arg)
   case chip::DeviceLayer::DeviceEventType::kThreadStateChange:
   {
     auto &eventData = event->ThreadStateChange;
-    ESP_LOGD(TAG, "Thread state change event: role: %d, address: %d, net data: %d, child nodes: %d", eventData.RoleChanged, eventData.AddressChanged, eventData.NetDataChanged,
-             eventData.ChildNodesChanged);
+    ESP_LOGD(
+        TAG, "Thread state change event: role: %d, address: %d, net data: %d, child nodes: %d", eventData.RoleChanged, eventData.AddressChanged, eventData.NetDataChanged, eventData.ChildNodesChanged);
     break;
   }
 
@@ -513,13 +528,14 @@ private:
 
   static const ModeOption *options(size_t &count)
   {
-    static const ModeOption mode_options[] = {
-        {CharSpan::fromCharString("Normal"), (uint8_t)GdoMode::Normal, {}},
-        {CharSpan::fromCharString("Reboot"), (uint8_t)GdoMode::Reboot, {}},
-        {CharSpan::fromCharString("Calibrate"), (uint8_t)GdoMode::Calibrate, {}},
-        {CharSpan::fromCharString("Calibrate Auto"), (uint8_t)GdoMode::CalibrateAuto, {}},
-    };
-    count = sizeof(mode_options) / sizeof(mode_options[0]); // compile-time constant
+    static ModeOption mode_options[GDO_PROTOCOL_MAX];
+    // Special case for automatic Sec+ mode at index 0 (otherwise it is named "Unknown ")
+    mode_options[0] = {CharSpan::fromCharString("Automatic"), static_cast<uint8_t>(0), {}};
+    for (size_t i = 1; i < GDO_PROTOCOL_MAX; ++i)
+    {
+      mode_options[i] = {CharSpan::fromCharString(gdo_protocol_type_to_string(static_cast<gdo_protocol_type_t>(i))), static_cast<uint8_t>(i), {}};
+    }
+    count = GDO_PROTOCOL_MAX;
     return mode_options;
   }
 
@@ -584,10 +600,11 @@ public:
   {
     VerifyOrReturnError(buf != nullptr && bufSize > 0, CHIP_ERROR_INVALID_ARGUMENT);
 
-    size_t len = std::strlen(gdo_mode);
+    const char *label = gdo_protocol_type_to_string(static_cast<gdo_protocol_type_t>(read_nvs_int(cfg_doorProtocol)));
+    size_t len = std::strlen(label);
     VerifyOrReturnError(len + 1 <= bufSize, CHIP_ERROR_BUFFER_TOO_SMALL);
-    ESP_LOGI(TAG, "Product Label: %s (size %d)", gdo_mode, static_cast<int>(bufSize));
-    std::memcpy(buf, gdo_mode, len + 1);
+    ESP_LOGI(TAG, "Product Label: %s (size %d)", label, static_cast<int>(bufSize));
+    std::memcpy(buf, label, len + 1);
     return CHIP_NO_ERROR;
   }
 };
@@ -650,7 +667,7 @@ extern void matter_comms_init()
   // ENDPOINT CREATION.
   // The order we create these determine the endpoint IDs assigned to each cluster.  Don't change order as
   // it may affect clients (in particular if anyone created scripts with chip-tool)
-  
+
   // #1 Create a Closure Control endpoint
   closure::config_t closure_config = {};
   closure_config.closure_control.feature_flags = cluster::closure_control::feature::positioning::get_id() | cluster::closure_control::feature::calibration::get_id();
@@ -779,7 +796,7 @@ extern void matter_comms_shutdown()
 }
 
 /****************************************************************************
- * Helper functions called by our code to notify Matter of changes
+ * Helper functions
  *
  */
 esp_err_t matter_set_mode(uint8_t mode)
@@ -792,9 +809,19 @@ esp_err_t matter_set_mode(uint8_t mode)
   return attribute::set_val(mode_select_endpoint_id, ModeSelect::Id, ModeSelect::Attributes::CurrentMode::Id, &value);
 }
 
+uint8_t matter_get_mode(void)
+{
+  esp_matter_attr_val_t value = esp_matter_invalid(NULL);
+  esp_err_t err = attribute::get_val(mode_select_endpoint_id, ModeSelect::Id, ModeSelect::Attributes::CurrentMode::Id, &value);
+  if (err == ESP_OK && value.type == ESP_MATTER_VAL_TYPE_UINT8)
+  {
+    return value.val.u8;
+  }
+  return 0;
+}
+
 esp_err_t matter_notify_product_label_change(const char *product_label)
 {
-  strlcpy(gdo_mode, product_label, sizeof(gdo_mode));
   if (!matter_comms_init_done)
     return ESP_OK;
 

@@ -20,6 +20,7 @@
 #include <app/clusters/time-synchronization-server/CodegenIntegration.h>
 
 // Our project include files...
+#include "app_config.h"
 #include "app_driver_gdo.h"
 #include "app_log.h"
 #include "app_matter_comms.h"
@@ -210,6 +211,12 @@ void reset_door()
 {
   ESP_LOGI(TAG, "Door reset requested at %s", localTimeString());
   app_driver_gdo_comms_shutdown();
-  // TODO add reseting the door rolling codes, etc.
-  esp_restart();
+  matter_set_mode(0);
+  erase_nvs_data(cfg_doorProtocol);
+  erase_nvs_data(cfg_idCode);
+  erase_nvs_data(cfg_rollingCode);
+  erase_nvs_data(cfg_openHistory);
+  erase_nvs_data(cfg_closeHistory);
+  app_driver_gdo_comms_init();
+  //esp_restart();
 }

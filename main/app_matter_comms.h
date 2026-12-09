@@ -52,4 +52,5 @@ extern void matter_comms_init();
 extern void matter_comms_shutdown();
 
 extern esp_err_t matter_set_mode(uint8_t mode);
+extern uint8_t matter_get_mode(void);
 extern esp_err_t matter_notify_product_label_change(const char *product_label);

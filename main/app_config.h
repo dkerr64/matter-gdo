@@ -16,11 +16,11 @@
 constexpr const char cfg_logLevel[] = "logLevel";
 constexpr const char cfg_syslogEnabled[] = "syslogEnabled";
 constexpr const char cfg_ntpServerEnabled[] = "ntpServerEnabled";
-
-constexpr const char nvram_id_code[] = "id_code";
-constexpr const char nvram_rolling[] = "rolling";
-constexpr const char nvram_open_history[] = "open_history";
-constexpr const char nvram_close_history[] = "close_history";
+constexpr const char cfg_doorProtocol[] = "doorProtocol";
+constexpr const char cfg_idCode[] = "id_code";
+constexpr const char cfg_rollingCode[] = "rolling";
+constexpr const char cfg_openHistory[] = "open_history";
+constexpr const char cfg_closeHistory[] = "close_history";
 
 class nvRamClass {
 private:

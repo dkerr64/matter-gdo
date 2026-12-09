@@ -194,7 +194,7 @@ public:
   // No actions or endpoint lists are defined yet.
   CHIP_ERROR ReadActionAtIndex(uint16_t index, Actions::ActionStructStorage &action) override
   {
-    ESP_LOGI(TAG, "Actions %s called: index %u", __func__, index);
+    ESP_LOGD(TAG, "Actions %s called: index %u", __func__, index);
 
     if (index < kActionCount)
     {
@@ -210,13 +210,13 @@ public:
 
   CHIP_ERROR ReadEndpointListAtIndex(uint16_t index, Actions::EndpointListStorage &) override
   {
-    ESP_LOGI(TAG, "Actions %s called: index %u", __func__, index);
+    ESP_LOGD(TAG, "Actions %s called: index %u", __func__, index);
     return CHIP_ERROR_PROVIDER_LIST_EXHAUSTED;
   }
 
   bool HaveActionWithId(uint16_t action_id, uint16_t &) override
   {
-    ESP_LOGI(TAG, "Actions %s called: action ID %u", __func__, action_id);
+    ESP_LOGD(TAG, "Actions %s called: action ID %u", __func__, action_id);
     return FindActionById(action_id) != nullptr;
   }
 
@@ -342,6 +342,8 @@ static void actions_state_init()
   syslog_enabled = app_log_is_syslog_enabled();
   ESP_LOGI(TAG, "Syslog action state synced: %s", syslog_enabled ? "enabled" : "disabled");
 #endif
+  // TODO ntp_server_enabled = app_utils_is_ntp_server_enabled();
+  ESP_LOGI(TAG, "NTP server action state synced: %s", ntp_server_enabled ? "enabled" : "disabled");
 }
 
 static void actions_server_init(chip::EndpointId endpoint_id)

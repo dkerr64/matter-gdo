@@ -23,7 +23,6 @@
 #include "app_utils.h"
 
 static constexpr const char *TAG = "app_matter_closure";
-static bool matter_closure_init_done = false;
 
 using namespace chip::app;
 using namespace chip::app::DataModel;
@@ -301,13 +300,11 @@ esp_err_t matter_start_calibration(bool automatic)
 
 void closure_set_control_delegate(uint16_t endpoint_id)
 {
-  matter_closure_init_done = true;
   MatterClosureControlSetDelegate(endpoint_id, closure_delegate);
 }
 
 void closure_set_dimension_delegate(uint16_t endpoint_id)
 {
-  matter_closure_init_done = true;
   MatterClosureDimensionSetDelegate(endpoint_id, closure_delegate);
 }
 
@@ -393,7 +390,7 @@ static void set_overall_target_state(TargetPositionEnum context)
 
 esp_err_t matter_notify_light_state(bool light_on)
 {
-  if (!matter_closure_init_done)
+  if (!matter_comms_init_done)
     return ESP_OK;
 
   ChipLogIfFalse(CHIP_NO_ERROR == chip::DeviceLayer::PlatformMgr().ScheduleWork(
@@ -412,7 +409,7 @@ esp_err_t matter_notify_light_state(bool light_on)
 
 esp_err_t matter_notify_lock_state(bool lock_on)
 {
-  if (!matter_closure_init_done)
+  if (!matter_comms_init_done)
     return ESP_OK;
 
   ChipLogIfFalse(CHIP_NO_ERROR == chip::DeviceLayer::PlatformMgr().ScheduleWork(
@@ -431,7 +428,7 @@ esp_err_t matter_notify_lock_state(bool lock_on)
 
 esp_err_t matter_notify_occupancy_state(bool occupied)
 {
-  if (!matter_closure_init_done)
+  if (!matter_comms_init_done)
     return ESP_OK;
 
   ChipLogIfFalse(CHIP_NO_ERROR == chip::DeviceLayer::PlatformMgr().ScheduleWork(
@@ -448,7 +445,7 @@ esp_err_t matter_notify_occupancy_state(bool occupied)
 
 esp_err_t matter_notify_door_state(gdo_door_state_t door_state)
 {
-  if (!matter_closure_init_done)
+  if (!matter_comms_init_done)
     return ESP_OK;
 
   Nullable<GenericOverallCurrentState> state = control_cluster->GetOverallCurrentState();
@@ -545,7 +542,7 @@ esp_err_t matter_notify_door_state(gdo_door_state_t door_state)
 esp_err_t matter_notify_obstruction_state(bool obstructed)
 {
   esp_err_t err = ESP_OK;
-  if (!matter_closure_init_done)
+  if (!matter_comms_init_done)
     return err;
 
   ChipLogIfFalse(CHIP_NO_ERROR == chip::DeviceLayer::PlatformMgr().ScheduleWork(

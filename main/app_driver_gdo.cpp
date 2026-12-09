@@ -22,6 +22,7 @@
 #include "app_matter_comms.h"
 #include "app_matter_closure.h"
 #include "app_utils.h"
+#include "app_log.h"
 
 using namespace chip::app::Clusters;
 using namespace chip::app::Clusters::Globals;
@@ -55,7 +56,7 @@ static void save_rolling_code(uint32_t rolling_code = 0)
     gdo_status.rolling_code = rolling_code;
 
   ESP_LOGI(TAG, "Save rolling code: %d", gdo_status.rolling_code);
-  write_nvs_int(nvram_rolling, gdo_status.rolling_code);
+  write_nvs_int(cfg_rollingCode, gdo_status.rolling_code);
   last_saved_code = gdo_status.rolling_code;
 }
 
@@ -170,11 +171,11 @@ static void gdo_event_handler(const gdo_status_t *status, gdo_cb_event_t event, 
     break;
   case GDO_CB_EVENT_OPEN_DURATION_MEASUREMENT:
     ESP_LOGI(TAG, "GDO event: open duration: %dms (%s)", gdo_status.open_ms, localTimeString());
-    write_nvs_int(nvram_open_history, gdo_status.open_ms);
+    write_nvs_int(cfg_openHistory, gdo_status.open_ms);
     break;
   case GDO_CB_EVENT_CLOSE_DURATION_MEASUREMENT:
     ESP_LOGI(TAG, "GDO event: close duration: %dms (%s)", gdo_status.close_ms, localTimeString());
-    write_nvs_int(nvram_close_history, gdo_status.close_ms);
+    write_nvs_int(cfg_closeHistory, gdo_status.close_ms);
     break;
   default:
     ESP_LOGI(TAG, "GDO event: unknown: %d", event);
@@ -202,7 +203,7 @@ void app_driver_gdo_comms_init()
 
   {
     gdo_config_t gdo_conf = {.uart_num = UART_NUM_1,
-                             .obst_from_status = (CONFIG_GDO_OBST_PIN != -1) ? true : false,
+                             .obst_from_status = (CONFIG_GDO_OBST_PIN == -1) ? true : false,
                              .invert_uart = (GDO_UART_INVERTED != 0),
                              .obst_invert = (GDO_OBST_INVERTED != 0),
                              .uart_tx_pin = static_cast<gpio_num_t>(CONFIG_GDO_UART_TX_PIN),
@@ -230,16 +231,27 @@ void app_driver_gdo_comms_init()
     }
 
     // read from flash, default of 0 if file not exist
-    uint32_t id_code = read_nvs_int(nvram_id_code);
-    uint32_t rolling_code = read_nvs_int(nvram_rolling);
+    uint32_t id_code = read_nvs_int(cfg_idCode);
+    uint32_t rolling_code = read_nvs_int(cfg_rollingCode);
     if (!id_code || !rolling_code)
     {
       ESP_LOGI(TAG, "Generate new Sec+2.0 id code");
       id_code = ((1 + (esp_random() % 0xFFE)) << 12) | 0x539;
-      write_nvs_int(nvram_id_code, id_code);
+      write_nvs_int(cfg_idCode, id_code);
     }
     ESP_LOGI(TAG, "id code %lu (0x%02lX)", id_code, id_code);
 
+    gdo_protocol_type_t gdoMode = static_cast<gdo_protocol_type_t>(read_nvs_int(cfg_doorProtocol));
+    if (gdoMode < GDO_PROTOCOL_MAX)
+    {
+      ESP_LOGI(TAG, "Setting GDO protocol to %s", ENUM_NAME(gdoMode));
+      esp_err_t err = gdo_set_protocol(gdoMode);
+      if (err != ESP_OK)
+      {
+        ESP_LOGE(TAG, "gdo_set_protocol failed with error: %d", err);
+        return;
+      }
+    }
     // last saved rolling code may be behind what the GDO thinks, so bump it up so that it will
     // always be ahead of what the GDO thinks it should be, and save it.
     rolling_code = (rolling_code != 0) ? rolling_code + MAX_CODES_WITHOUT_FLASH_WRITE : 0;
@@ -248,10 +260,10 @@ void app_driver_gdo_comms_init()
     gdo_set_rolling_code(rolling_code);
     save_rolling_code(rolling_code);
 
-    uint16_t open_history = read_nvs_int(nvram_open_history);
+    uint16_t open_history = read_nvs_int(cfg_openHistory);
     ESP_LOGI(TAG, "Initializing open history to %ums", open_history);
     gdo_set_open_duration(open_history);
-    uint16_t close_history = read_nvs_int(nvram_close_history);
+    uint16_t close_history = read_nvs_int(cfg_closeHistory);
     ESP_LOGI(TAG, "Initializing close history to %ums", close_history);
     gdo_set_close_duration(close_history);
   }
