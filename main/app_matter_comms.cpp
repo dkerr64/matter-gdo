@@ -21,7 +21,7 @@
 #include "app_config.h"
 #include "app_driver_gdo.h"
 #include "app_log.h"
-#include "app_matter_actions_cluster.h"
+#include "app_matter_actions.h"
 #include "app_matter_closure.h"
 #include "app_matter_comms.h"
 #include "app_utils.h"
@@ -671,7 +671,7 @@ extern void matter_comms_init()
 
   // Add Actions cluster to root endpoint
   cluster_t *actions_cluster = cluster::create(root_node_ep, Actions::Id, CLUSTER_FLAG_SERVER);
-  app_matter_actions_cluster_create(actions_cluster);
+  app_matter_actions_create(actions_cluster);
   ESP_LOGI(TAG, "Actions cluster initialized");
 
   // ENDPOINT CREATION.

@@ -24,7 +24,7 @@
 // Our project include files...
 #include "app_config.h"
 #include "app_log.h"
-#include "app_matter_actions_cluster.h"
+#include "app_matter_actions.h"
 #include "app_utils.h"
 
 static constexpr const char *TAG = "app_matter_actions";
@@ -354,7 +354,7 @@ static void actions_state_init()
   syslog_enabled = app_log_is_syslog_enabled();
   ESP_LOGI(TAG, "Syslog action state synced: %s", syslog_enabled ? "enabled" : "disabled");
 #endif
-  // TODO ntp_server_enabled = app_utils_is_ntp_server_enabled();
+  ntp_server_enabled = read_nvs_int(cfg_ntpServerEnabled) != 0;
   ESP_LOGI(TAG, "NTP server action state synced: %s", ntp_server_enabled ? "enabled" : "disabled");
 }
 
@@ -388,7 +388,7 @@ static void actions_server_shutdown(chip::EndpointId, ClusterShutdownType shutdo
     actions_server.Destroy();
 }
 
-void app_matter_actions_cluster_create(esp_matter::cluster_t *actions_cluster)
+void app_matter_actions_create(esp_matter::cluster_t *actions_cluster)
 {
   if (!actions_cluster)
     return;
