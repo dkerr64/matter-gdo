@@ -53,7 +53,9 @@ This repository includes _sdkconfig.defaults.xxx_ files for the [Ratgdo32](https
 
 **CONFIG_GDO_xxxx_PIN** set the GPIO pin numbers for the specific board.  The provided Ratgdo32 and GRGDOv3 defaults files include the correct settings.
 
-**CONFIG_GDO_ENABLE_SYSLOG**, If enabled then, in addition to logging to the USB serial port, log messages will also be sent to a syslog server.  The syslog server is discovered using mDNS searching for _\_syslog.\_udp_ and the IPv4 and port number saved across reboots.  If the syslog server changes then you must reboot the device for it to discover the new IPv4/port.  If a syslog server is not found within 10 minutes of the device connecting to a WiFi network then it will stop searching. (default off).
+**CONFIG_GDO_ENABLE_SYSLOG** if enabled at compile time, and enabled at runtime, then in addition to logging to the USB serial port, log messages will also be sent to a syslog server.  The syslog server is discovered using mDNS searching for _\_syslog.\_udp_ and the IP address and port number saved across reboots.  If the syslog server changes then you must reboot the device for it to discover the new IP/port.  If a syslog server is not found within 10 minutes of the device connecting to a WiFi network then it will stop searching. (default off). **The syslog server must provide a IPv6 addresss** it will not work over IPv4
+
+**---TODO--- CONFIG_GDO_ENABLE_NTP** if enabled at compile time, and enabled at runtime, then the device will obtain UTC time from the google NTP server.  Time zone information is separately retrieved during Matter commissioning.
 
 **CONFIG_ENABLE_CHIP_SHELL**, If enabled then the standard ESP-Matter USB serial port console will be available, including additional commands unique to this device.  Type _gdo_ into the console for list of our commands, or _matter help_ for Matter-SDK provided commands. (default off).
 
@@ -138,7 +140,7 @@ If you need to create your own CD file then you can use the `chip-cert` tool pro
 Garage Door support was added to the CSA Matter Specifications in version 1.5.  Current Smart Home environments are not yet updated to 1.5 and do not support Garage Doors through the Matter protocol.  Current status at time of writing...
 
 
-**Home Assistant**, Starting with version 2026.12 Matter garage door openers are supported. You must enable support for Test-net DCL in order to pair a non-CSA certified device.  Find it in Settings->Apps->Matter Server->Configuration.  Once paired you can control the garage door from Home Assistant.
+**Home Assistant** version 2026.12 or later support Matter garage door openers. You must enable support for _Test-net DCL_ in order to pair a non-CSA certified device.  Find it in Settings->Apps->Matter Server->Configuration.  Once paired you can control the garage door from Home Assistant.
 
 **Apple Home**, Successfully adds the device but exposes only the light and lock (remotes) endpoints.  There is no garage door endpoint available.
 
@@ -153,6 +155,38 @@ Garage Door support was added to the CSA Matter Specifications in version 1.5.  
 **Amazon Alexa**, Not tested.
 
 **CSA chip-tool**, Successfully added and can control device, see below.
+
+## Garage Door Mode Select
+
+By default the garage door control protocol is automatically detected and will sync with a Sec+1.0 door (with or without a smart wall panel) or a Sec+2.0 door.  If you need to control a dry-contact door then you must manually select the GDO operating mode, this is done with Matter Mode Select (often just exposed as _Mode_ on client devices).  Mode select also allows you to force the protocol.  Available options are:
+
+0. Automatic
+1. Security+ 1.0
+2. Security+ 2.0
+3. Security+ 1.0 with smart panel
+4. Dry Contact
+
+The actual door protocol in use is reported in the Matter Product Label attribute of the Basic Information cluster on endpoint node 0 (zero)
+
+## Developer Actions
+
+The firmware provides a Matter Action List on endpoint node 0 (zero) which a developer can use to trigger the following actions.  The Home Assistant Matter Server allows you to send these commands when you turn on developer mode in the matter server settings.
+
+0. Test (start, stop, pause): Simply tests that start, stop and pause actions are received by the firmware.  Results in message to log only.
+1. Reboot (instant): Performs a soft reboot of the device.
+2. Reset Door (instant): Resets door protocol to unknown (automatic selection), the Sec+2.0 ID and Rolling Codes to zero, the open and close duration to zero, and shutsdown and restarts garage door comms (GDOLIB) without device reboot.
+3. Factory Reset (instant): Erases all settings in the device including network (WiFi or Thread) and Matter pairings.  Device must be re-provisioned with Bluetooth LE to reconnect to a smart home network.
+4. Syslog (enable, disable): Turns on or off sending messages to a syslog server.  See comments above in [Build Configuration](build-configuration).
+5. NTP Server (enable, disable): Turns on or off obtaining time from the Google NTP server at IP address 2001:4860:4806:8:: See comments above in [Build Configuration](build-configuration).
+
+To invoke any of these actions you must send a JSON packet with an ActionID matching the number above to the target action.  For example to reboot the device send this to the _Instant Action_ command...
+```json
+{ "ActionID": 1 }
+```
+To turn on syslog send this to the _Enable Action_ command...
+```json
+{ "ActionID": 4 }
+```
 
 ## Testing with CHIP Tool
 
@@ -172,43 +206,42 @@ chip-tool pairing ble-wifi 1 <WiFiSSID> <WiFiPassword> 25102023 1809
 Once paired, you can control the device.  Note that in these examples we provide both the node-id and an endpoint-id.  Currently endpoint-id's are:
 
 0. Root node for device information
-1. ModeSelect (for custom device control)
-2. ClosureControl (for GDO positioning)
-3. ClosureDimension (for GDO information and positioning)
-4. OnOff (for GDO light)
-5. DoorLock (for GDO remotes enable/disable)
-6. OccupancySensor (for motion)
+1. Closure (for GDO control)
+2. Closure Panel (for GDO information and positioning)
+3. OnOff (for GDO light)
+4. DoorLock (for GDO remotes enable/disable)
+5. OccupancySensor (for motion)
+6. ModeSelect (for custom device control)
 
 ```bash
 chip-tool descriptor read parts-list 1 0
 # Retrieves all endpoints from device
 
-chip-tool descriptor read server-list 1 4
+chip-tool descriptor read server-list 1 3
 # Find out what each endpoint can do
 # 1 == node-id set during pairing
-# 4 = endpoint-id for the light
+# 3 = endpoint-id for the light
 
-chip-tool descriptor read device-type-list 1 3
+chip-tool descriptor read device-type-list 1 2
 # Find out what type each endpoint is
 # 1 == node-id set during pairing
-# 3 = endpoint-id for the closure dimension
+# 2 = endpoint-id for the closure panel
 
-chip-tool onoff toggle 1 4
+chip-tool onoff toggle 1 3
 # 1 == node-id set during pairing
-# 4 = endpoint-id for the light
+# 3 = endpoint-id for the light
 
-chip-tool closurecontrol move-to 1 2 --Position 1 --timedInteractionTimeoutMs 1000
+chip-tool closurecontrol move-to 1 1 --Position 1 --timedInteractionTimeoutMs 1000
 # Position 1 is fully open, position 0 is fully closed.
 
-chip-tool closuredimension set-target 1 3 --Position 10000 --timedInteractionTimeoutMs 1000
+chip-tool closuredimension set-target 1 2 --Position 10000 --timedInteractionTimeoutMs 1000
 # Target position is 0 to 100 percent in 100ths (0 is fully open, 10000 is fully closed)
 
-chip-tool modeselect read current-mode 1 1
-# Will report back 0.  Two modes are supported, 0 (normal) and 1 (reboot).
-# The device resets to mode 0 on every reboot
+chip-tool modeselect read current-mode 1 6
+# Will report back current selected GDO protocol
 
-chip-tool modeselect change-to-mode 1 1 1
-# Requesting a change to mode 1 instructs the device to reboot (after 1 second delay)
+chip-tool modeselect change-to-mode 1 6 1
+# Requesting a change to mode 1 instructs the device to use Sec+ 1.0 door protocol
 
 chip-tool basicinformation read product-name 1 0
 # Reads product name (which is set in the factory partition by the mfg-tool)
