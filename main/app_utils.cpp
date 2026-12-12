@@ -126,6 +126,12 @@ void initialize_sntp()
   if (sntp_init_done)
     return;
 
+  if (read_nvs_int(cfg_ntpServerEnabled) == 0)
+  {
+    ESP_LOGI(TAG, "SNTP disabled by configuration");
+    return;
+  }
+
   sntp_init_done = true;
   constexpr const uint32_t k_sync_interval_ms = 60U * 60U * 1000U; // Set sync interval to 1 hour
   esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
@@ -225,5 +231,4 @@ void reset_door()
   erase_nvs_data(cfg_openHistory);
   erase_nvs_data(cfg_closeHistory);
   app_driver_gdo_comms_init();
-  // esp_restart();
 }

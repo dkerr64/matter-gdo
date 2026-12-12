@@ -287,10 +287,7 @@ static esp_err_t app_attribute_update_cb(attribute::callback_type_t type, uint16
 
       if (int_val != read_nvs_int(cfg_doorProtocol))
       {
-        ESP_LOGI(TAG,
-                 "Mode select attribute changed to %d (%s)",
-                 int_val,
-                 gdo_protocol_type_to_string(static_cast<gdo_protocol_type_t>(int_val)));
+        ESP_LOGI(TAG, "Mode select setting GDO protocol to %s\n", ENUM_CAST_NAME(gdo_protocol_type_t, int_val));
         write_nvs_int(cfg_doorProtocol, int_val);
         app_driver_gdo_comms_shutdown();
         app_driver_gdo_comms_init();
@@ -614,7 +611,7 @@ public:
   {
     VerifyOrReturnError(buf != nullptr && bufSize > 0, CHIP_ERROR_INVALID_ARGUMENT);
 
-    const char *label = gdo_protocol_type_to_string(static_cast<gdo_protocol_type_t>(read_nvs_int(cfg_doorProtocol)));
+    const char *label = gdo_protocol_type_to_string(gdo_status.protocol);
     size_t len = std::strlen(label);
     VerifyOrReturnError(len + 1 <= bufSize, CHIP_ERROR_BUFFER_TOO_SMALL);
     ESP_LOGI(TAG, "Product Label: %s (size %d)", label, static_cast<int>(bufSize));
@@ -837,7 +834,7 @@ uint8_t matter_get_mode(void)
   return 0;
 }
 
-esp_err_t matter_notify_product_label_change(const char *product_label)
+esp_err_t matter_notify_product_label_change()
 {
   if (!matter_comms_init_done)
     return ESP_OK;

@@ -83,7 +83,7 @@ static void gdo_event_handler(const gdo_status_t *status, gdo_cb_event_t event, 
 
     if (gdo_status.synced)
     {
-      matter_notify_product_label_change(gdo_protocol_type_to_string(gdo_status.protocol));
+      matter_notify_product_label_change();
     }
     else
     {
@@ -189,6 +189,9 @@ static void gdo_event_handler(const gdo_status_t *status, gdo_cb_event_t event, 
     ESP_LOGI(TAG, "GDO event: close duration: %dms (%s)", gdo_status.close_ms, localTimeString());
     write_nvs_int(cfg_closeHistory, gdo_status.close_ms);
     break;
+  case GDO_CB_EVENT_SHUTDOWN:
+    ESP_LOGI(TAG, "GDO event: shutdown");
+    break;
   default:
     ESP_LOGI(TAG, "GDO event: unknown: %d", event);
     break;
@@ -241,6 +244,19 @@ void app_driver_gdo_comms_init()
       gdo_conf.dc_close_pin = DRY_CONTACT_CLOSE_PIN;
     }
     */
+    // Set the protocol before initializing the GDO. This is specifically required for dry-contact protocols.
+    gdo_protocol_type_t gdoMode = static_cast<gdo_protocol_type_t>(read_nvs_int(cfg_doorProtocol));
+    if (gdoMode < GDO_PROTOCOL_MAX)
+    {
+      ESP_LOGI(TAG, "Setting GDO protocol to %s", ENUM_NAME(gdoMode));
+      esp_err_t err = gdo_set_protocol(gdoMode);
+      if (err != ESP_OK)
+      {
+        ESP_LOGE(TAG, "gdo_set_protocol failed with error: %d", err);
+        return;
+      }
+    }
+
     if ((err = gdo_init(&gdo_conf)) != ESP_OK)
     {
       ESP_LOGE(TAG, "gdo_init failed with error: %d", err);
@@ -258,17 +274,6 @@ void app_driver_gdo_comms_init()
     }
     ESP_LOGI(TAG, "id code %lu (0x%02lX)", id_code, id_code);
 
-    gdo_protocol_type_t gdoMode = static_cast<gdo_protocol_type_t>(read_nvs_int(cfg_doorProtocol));
-    if (gdoMode < GDO_PROTOCOL_MAX)
-    {
-      ESP_LOGI(TAG, "Setting GDO protocol to %s", ENUM_NAME(gdoMode));
-      esp_err_t err = gdo_set_protocol(gdoMode);
-      if (err != ESP_OK)
-      {
-        ESP_LOGE(TAG, "gdo_set_protocol failed with error: %d", err);
-        return;
-      }
-    }
     // last saved rolling code may be behind what the GDO thinks, so bump it up so that it will
     // always be ahead of what the GDO thinks it should be, and save it.
     rolling_code = (rolling_code != 0) ? rolling_code + MAX_CODES_WITHOUT_FLASH_WRITE : 0;

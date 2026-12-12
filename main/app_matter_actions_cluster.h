@@ -8,4 +8,5 @@
 #pragma once
 
 #include <esp_matter_cluster.h>
+
 extern void app_matter_actions_cluster_create(esp_matter::cluster_t *actions_cluster);

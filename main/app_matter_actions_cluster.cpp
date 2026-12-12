@@ -169,6 +169,10 @@ static ActionState action_list[] = {
           ntp_server_enabled = state == ActionStateEnum::kActive;
           write_nvs_int(cfg_ntpServerEnabled, ntp_server_enabled ? 1 : 0);
           ESP_LOGI(TAG, "NTP server %s at %s", ntp_server_enabled ? "enabled" : "disabled", localTimeString());
+          if (ntp_server_enabled)
+          {
+            initialize_sntp();
+          }
           return true;
         },
     },
@@ -363,6 +367,10 @@ static void actions_server_init(chip::EndpointId endpoint_id)
   }
 
   CHIP_ERROR err = esp_matter::data_model::provider::get_instance().registry().Register(actions_server.Registration());
+  if (err != CHIP_NO_ERROR)
+  {
+    ESP_LOGE(TAG, "Failed to register Actions cluster: %s", chip::ErrorStr(err));
+  }
 }
 
 static void actions_server_shutdown(chip::EndpointId, ClusterShutdownType shutdown_type)
@@ -371,6 +379,11 @@ static void actions_server_shutdown(chip::EndpointId, ClusterShutdownType shutdo
     return;
 
   CHIP_ERROR err = esp_matter::data_model::provider::get_instance().registry().Unregister(&actions_server.Cluster(), shutdown_type);
+  if (err != CHIP_NO_ERROR)
+  {
+    ESP_LOGE(TAG, "Failed to unregister Actions cluster: %s", chip::ErrorStr(err));
+  }
+
   if (shutdown_type == ClusterShutdownType::kPermanentRemove)
     actions_server.Destroy();
 }
